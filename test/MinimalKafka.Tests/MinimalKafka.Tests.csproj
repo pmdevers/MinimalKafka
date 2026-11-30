@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\examples\Examples\Examples.csproj" />
     <ProjectReference Include="..\..\src\MinimalKafka\MinimalKafka.csproj" />
+    <ProjectReference Include="..\..\src\MinimalKafka.Aggregates\MinimalKafka.Aggregates.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Update="coverlet.collector">

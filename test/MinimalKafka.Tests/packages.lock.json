@@ -598,6 +598,12 @@
           "System.Linq.Async": "[7.0.1, )"
         }
       },
+      "minimalkafka.aggregates": {
+        "type": "Project",
+        "dependencies": {
+          "MinimalKafka": "[1.0.0, )"
+        }
+      },
       "minimalkafka.dashboard": {
         "type": "Project",
         "dependencies": {
