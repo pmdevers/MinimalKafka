@@ -2,7 +2,6 @@
 <Project>
 	<PropertyGroup>
 		<TargetFrameworks>net10.0</TargetFrameworks>
-		<LangVersion>14</LangVersion>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<ImplicitUsings>enable</ImplicitUsings>		
 		<Nullable>enable</Nullable>

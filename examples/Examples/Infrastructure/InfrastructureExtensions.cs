@@ -1,3 +1,7 @@
+using Examples.Domain;
+using Examples.Infrastructure.Storage;
+using MinimalKafka.Stream.Aggregate;
+
 namespace Examples.Infrastructure;
 
 public static class InfrastructureExtensions
@@ -10,7 +14,7 @@ public static class InfrastructureExtensions
 
             if (builder.Environment.IsDevelopment())
             {
-
+                services.AddSingleton<IAggregateStore<string, User>, InMemoryAggregateStore<string, User>>();
             }
             else
             {

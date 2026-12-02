@@ -1,8 +1,10 @@
 using Confluent.Kafka;
+using Examples.Domain;
 using Examples.Infrastructure.ClaimCheck;
 using MinimalKafka;
 using MinimalKafka.Dashboard;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
 using System.Text.Json.Serialization;
 
 namespace Examples.Configuration;
@@ -34,6 +36,8 @@ public static class ServiceConfigs
                 })
                 .WithClaimCheck();
             });
+
+            services.AddSingleton<IAggregateProjector<User>, UserProjector>();
 
             logger.ServicesRegistered("Configuration");
 

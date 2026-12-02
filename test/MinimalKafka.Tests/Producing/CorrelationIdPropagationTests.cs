@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MinimalKafka.Producing;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
 using System.Text;
 
 namespace MinimalKafka.Tests.Producing;
@@ -27,12 +28,31 @@ public class CorrelationIdPropagationTests
     }
 
     [Fact]
+    public async Task ProduceAsync_ShouldSerializeAggregateEventPayloadAndSetTypeHeader()
+    {
+        var (producer, capture, _) = CreateProducer();
+        var headers = new KafkaHeaders();
+        headers.Set("custom", "value");
+        using (producer)
+        {
+            await producer.ProduceAsync("events", "key", new TestAggregateEvent("event"), headers);
+        }
+
+        Assert.Equal("TestAggregateEvent", headers[AggregateHeaders.EventTypeHeaderName]);
+        Assert.Equal("value", capture.Headers!["custom"]);
+        Assert.Equal(nameof(TestAggregateEvent), capture.Headers[AggregateHeaders.EventTypeHeaderName]);
+        Assert.Equal(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new TestAggregateEvent("event")),
+            capture.Value);
+    }
+
+    [Fact]
     public async Task ProduceAsync_ShouldGenerateCorrelationId_WhenMissingAndNoAmbientValue()
     {
         var (producer, capture, _) = CreateProducer();
         using (producer)
         {
-            await producer.ProduceAsync("orders", Array.Empty<byte>(), Array.Empty<byte>(), headers: new KafkaHeaders());
+            await producer.ProduceAsync("orders", Array.Empty<byte>(), Array.Empty<byte>(), headers: []);
         }
 
         var correlationId = CorrelationHeaders.ReadCorrelationId(capture.Headers!);
@@ -64,7 +84,7 @@ public class CorrelationIdPropagationTests
         {
             using (producer)
             {
-                await producer.ProduceAsync("orders", Array.Empty<byte>(), Array.Empty<byte>(), headers: new KafkaHeaders());
+                await producer.ProduceAsync("orders", Array.Empty<byte>(), Array.Empty<byte>(), headers: []);
             }
         }
 
@@ -128,13 +148,17 @@ public class CorrelationIdPropagationTests
         }
     }
 
+    private sealed record TestAggregateEvent(string Name);
+
     private sealed class CapturingProducerMiddleware : IProducerMiddleware
     {
         public KafkaHeaders? Headers { get; private set; }
+        public byte[]? Value { get; private set; }
 
         public Task InvokeAsync(ProducerContext context, ProducerDelegate next)
         {
             Headers = context.Headers;
+            Value = context.Value;
             context.DeliveryResult = new DeliveryResult<byte[], byte[]>();
             return Task.CompletedTask;
         }

@@ -2,6 +2,7 @@ using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
 using System.Text;
 
 namespace MinimalKafka.Producing;
@@ -31,7 +32,7 @@ internal sealed class KafkaMessageProducer(
         cancellationToken.ThrowIfCancellationRequested();
 
         var topicName = topicNameConvention.Apply(topic);
-        var messageHeaders = headers ?? new KafkaHeaders();
+        var messageHeaders = headers ?? [];
 
         if (!CorrelationHeaders.ContainsCorrelationId(messageHeaders))
         {
@@ -42,6 +43,8 @@ internal sealed class KafkaMessageProducer(
 
             CorrelationHeaders.SetCorrelationId(messageHeaders, correlationId);
         }
+
+        AggregateHeaders.SetEventType(messageHeaders, value.GetType().Name);
 
         // Raw bytes are sent as-is. Other values use the topic format; the schema subject is derived from the physical topic name.
         var keyPayload = key switch

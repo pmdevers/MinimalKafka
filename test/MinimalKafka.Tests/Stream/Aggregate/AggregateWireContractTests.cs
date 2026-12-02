@@ -1,0 +1,121 @@
+using Confluent.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using MinimalKafka.Producing;
+using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
+
+namespace MinimalKafka.Tests.Stream.Aggregate;
+
+public class AggregateWireContractTests
+{
+    [Theory]
+    [InlineData(MessageFormats.Json)]
+    [InlineData(MessageFormats.Avro)]
+    [InlineData(MessageFormats.Protobuf)]
+    public async Task ProcessAsync_UsesConfiguredSerializerAndResolvedEventType(string format)
+    {
+        var payload = new byte[] { 1, 2, 3 };
+        var serializer = Substitute.For<IKafkaSerializer>();
+        serializer.Format.Returns(format);
+        serializer.DeserializeAsync(payload, typeof(UserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<object?>(new UserCreated("u-1", "pat")));
+        var serializers = Substitute.For<IKafkaSerializerRegistry>();
+        serializers.Get(format).Returns(serializer);
+        var store = Substitute.For<IAggregateStore<string, User>>();
+        var producer = Substitute.For<IKafkaProducer>();
+        var context = CreateContext(producer, payload, format, serializers);
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        var processor = CreateProcessor(store);
+
+        await processor.ProcessAsync(context, "u-1", CancellationToken.None);
+
+        await serializer.Received(1).DeserializeAsync(payload, typeof(UserCreated), "events", context.Headers, CancellationToken.None);
+        await store.Received(1).SaveAsync("u-1", new User("u-1", "pat"), 1, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ProcessAsync_RejectsMissingEventTypeHeader(string? header)
+    {
+        var producer = Substitute.For<IKafkaProducer>();
+        var context = CreateContext(producer, [], MessageFormats.Json);
+        if (header is not null)
+        {
+            context.Headers.Set(AggregateHeaders.EventTypeHeaderName, header);
+        }
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => processor.ProcessAsync(context, "u-1", CancellationToken.None));
+
+        Assert.Contains(AggregateHeaders.EventTypeHeaderName, exception.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RejectsNullDeserializedEvent()
+    {
+        var payload = new byte[] { 1 };
+        var serializer = Substitute.For<IKafkaSerializer>();
+        serializer.DeserializeAsync(payload, typeof(UserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<object?>(null));
+        var serializers = Substitute.For<IKafkaSerializerRegistry>();
+        serializers.Get(MessageFormats.Json).Returns(serializer);
+        var context = CreateContext(Substitute.For<IKafkaProducer>(), payload, MessageFormats.Json, serializers);
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => processor.ProcessAsync(context, "u-1", CancellationToken.None));
+
+        Assert.Contains(typeof(UserCreated).FullName!, exception.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_DoesNotDeserializeAnAlreadyAppliedOffset()
+    {
+        var store = Substitute.For<IAggregateStore<string, User>>();
+        store.GetAsync("u-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<User>?>(new Aggregate<User>(new User("u-1", "pat"), 1)));
+        var serializers = Substitute.For<IKafkaSerializerRegistry>();
+        var context = CreateContext(Substitute.For<IKafkaProducer>(), [], MessageFormats.Json, serializers);
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+
+        await CreateProcessor(store).ProcessAsync(context, "u-1", CancellationToken.None);
+
+        serializers.DidNotReceive().Get(Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task ProcessAsync_PublishesErrorForUnknownEventTypeWithoutDeserializing()
+    {
+        var producer = Substitute.For<IKafkaProducer>();
+        var serializers = Substitute.For<IKafkaSerializerRegistry>();
+        var context = CreateContext(producer, [], MessageFormats.Json, serializers);
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, "Unknown");
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+
+        await processor.ProcessAsync(context, "u-1", CancellationToken.None);
+
+        serializers.DidNotReceive().Get(Arg.Any<string?>());
+        await producer.Received(1).ProduceAsync(
+            "errors", "u-1", Arg.Is<AggregateError>(error => error.EventName == "Unknown"),
+            null, null, CancellationToken.None);
+    }
+
+    private static AggregateProcessor<string, User> CreateProcessor(IAggregateStore<string, User> store) =>
+        new(store, new UserProjector(), new AggregateProcessorOptions { Topic = "users", ErrorTopic = "errors" });
+
+    private static KafkaContext CreateContext(IKafkaProducer producer, byte[] payload, string format, IKafkaSerializerRegistry? serializers = null) =>
+        new(new ConsumeResult<byte[], byte[]>
+        {
+            Topic = "events",
+            Partition = new Partition(0),
+            Offset = new Offset(1),
+            Message = new Message<byte[], byte[]> { Key = "u-1"u8.ToArray(), Value = payload, Headers = [] }
+        }, producer, new ServiceCollection().AddSingleton(serializers ?? Substitute.For<IKafkaSerializerRegistry>()).BuildServiceProvider(), CancellationToken.None)
+        {
+            Format = format
+        };
+}
+

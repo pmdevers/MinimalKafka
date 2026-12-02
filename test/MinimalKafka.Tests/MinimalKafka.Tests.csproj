@@ -2,6 +2,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\examples\Examples\Examples.csproj" />
     <ProjectReference Include="..\..\src\MinimalKafka\MinimalKafka.csproj" />
+    <ProjectReference Include="..\..\src\MinimalKafka.Generators\MinimalKafka.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Update="coverlet.collector">
@@ -15,6 +19,5 @@
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Serializers\" />
-    <Folder Include="Stream\" />
   </ItemGroup>
 </Project>

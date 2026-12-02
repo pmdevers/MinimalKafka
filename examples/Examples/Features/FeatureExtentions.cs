@@ -1,3 +1,5 @@
+using Examples.Domain;
+using Examples.Features.Aggregates;
 using Examples.Features.Basic;
 using Examples.Features.ClaimCheck;
 using Examples.Features.Movies;
@@ -8,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using MinimalKafka;
 using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Stream;
+using MinimalKafka.Stream.Aggregate;
 
 namespace Examples.Features;
 
@@ -62,6 +65,15 @@ public static class FeatureExtentions
 
             app.MapStream<Guid, PayedOrder>(StreamTopics.PayedOrders)
                 .Branch(RiskProcessor.ConfigureBranches);
+
+            app.MapPost(CreateUser.Route, CreateUser.HandleAsync);
+
+            app.MapProjector<string, User>(StreamTopics.UserEvents,
+                config =>
+                {
+                    config.Topic = "users";
+                    config.ErrorTopic = "errors";
+                });
 
             return app;
         }

@@ -1,0 +1,13 @@
+﻿namespace MinimalKafka.Stream.Aggregate;
+
+/// <summary>
+/// Represents an error produced while processing an event in an aggregate stream.
+/// </summary>
+/// <remarks>Use this record to capture contextual error details for diagnostics and retry workflows.</remarks>
+/// <param name="Key">Identifies the aggregate associated with the error.</param>
+/// <param name="EventName">Specifies the name of the event that caused the error.</param>
+/// <param name="ErrorMessage">Describes the error that occurred.</param>
+/// <param name="Offset">Indicates the stream offset at which the error occurred.</param>
+/// <param name="Timestamp">Specifies when the error occurred.</param>
+public sealed record AggregateError(string Key, string EventName, string ErrorMessage, long Offset, DateTime Timestamp);
+

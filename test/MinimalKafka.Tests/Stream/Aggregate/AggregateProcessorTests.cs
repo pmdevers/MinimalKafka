@@ -1,0 +1,83 @@
+using Confluent.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using MinimalKafka.Producing;
+using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
+using System.Text.Json;
+
+namespace MinimalKafka.Tests.Stream.Aggregate;
+
+public class AggregateProcessorTests
+{
+    [Fact]
+    public async Task ProcessAsync_ShouldDeserializePayloadUsingEventTypeHeader()
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new UserCreated("u-current", "current"));
+        var producer = new CapturingProducer();
+        var store = new CapturingStore();
+        var processor = new AggregateProcessor<string, User>(
+            store,
+            new UserProjector(),
+            new AggregateProcessorOptions { Topic = "users", ErrorTopic = "errors" });
+        var serializers = new MessageSerializerRegistry(
+            [new JsonMessageSerializer(Options.Create(new SerializationOptions()))],
+            Options.Create(new SerializationOptions()));
+        var context = new KafkaContext(
+            new ConsumeResult<byte[], byte[]>
+            {
+                Topic = "events",
+                Partition = new Partition(0),
+                Offset = new Offset(1),
+                Message = new Message<byte[], byte[]>
+                {
+                    Key = "u-current"u8.ToArray(),
+                    Value = payload,
+                    Headers = []
+                }
+            },
+            producer,
+            new ServiceCollection().AddSingleton<IKafkaSerializerRegistry>(serializers).BuildServiceProvider(),
+            CancellationToken.None)
+        {
+            Format = MessageFormats.Json
+        };
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+
+        await processor.ProcessAsync(context, "u-current", CancellationToken.None);
+
+        Assert.Equal(new User("u-current", "current"), store.SavedState);
+        Assert.Equal(store.SavedState, producer.ProducedValue);
+    }
+
+    private sealed class CapturingStore : IAggregateStore<string, User>
+    {
+        public User? SavedState { get; private set; }
+
+        public Task<Aggregate<User>?> GetAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult<Aggregate<User>?>(null);
+
+        public Task SaveAsync(string key, User state, long offset, CancellationToken cancellationToken)
+        {
+            SavedState = state;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturingProducer : IKafkaProducer
+    {
+        public object? ProducedValue { get; private set; }
+
+        public Task<DeliveryResult<byte[], byte[]>> ProduceAsync<TKey, TValue>(
+            string topic,
+            TKey key,
+            TValue value,
+            KafkaHeaders? headers = null,
+            string? format = null,
+            CancellationToken cancellationToken = default)
+        {
+            ProducedValue = value;
+            return Task.FromResult(new DeliveryResult<byte[], byte[]>());
+        }
+    }
+}

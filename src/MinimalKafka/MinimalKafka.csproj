@@ -6,14 +6,21 @@
 	</ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Confluent.Kafka" />
+	<PackageReference Include="Confluent.Kafka" />
 	<PackageReference Include="Confluent.SchemaRegistry" />
 	<PackageReference Include="Confluent.SchemaRegistry.Serdes.Avro" />
 	<PackageReference Include="Confluent.SchemaRegistry.Serdes.Protobuf" />
-    <PackageReference Include="Microsoft.AspNetCore.Http.Abstractions" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-    <PackageReference Include="System.Linq.Async" />
+	<PackageReference Include="Microsoft.AspNetCore.Http.Abstractions" />
+	<PackageReference Include="Microsoft.Extensions.Hosting" />
+	<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+	<PackageReference Include="System.Linq.Async" />
+  </ItemGroup>
+
+  <ItemGroup>
+	<ProjectReference Include="..\MinimalKafka.Generators\MinimalKafka.Generators.csproj"
+					  OutputItemType="Analyzer"
+					  ReferenceOutputAssembly="false"
+					  PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
