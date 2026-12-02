@@ -67,12 +67,13 @@ public static class FeatureExtentions
                 .Branch(RiskProcessor.ConfigureBranches);
 
             app.MapPost(CreateUser.Route, CreateUser.HandleAsync);
+            app.MapPost(ChangeUsername.Route, ChangeUsername.HandleAsync);
 
             app.MapProjector<string, User>(StreamTopics.UserEvents,
                 config =>
                 {
                     config.Topic = "users";
-                    config.ErrorTopic = "errors";
+                    config.ErrorTopic = "users-errors";
                 });
 
             return app;

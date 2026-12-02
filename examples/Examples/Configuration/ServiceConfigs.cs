@@ -21,6 +21,8 @@ public static class ServiceConfigs
             services.AddOpenApi();
             services.AddHealthChecks();
             services.AddAntiforgery();
+            services.AddValidation();
+
             services.AddClaimCheckStorage(builder.Configuration);
 
             services.AddMinimalKafkaDashboard();

@@ -37,7 +37,8 @@ topics=(
   "uitgangspunten-met-aanvragers"
   "unknown-movies"
   "upload-file"
-  "user-events"
+  "users-events"
+  "users-errors"
   "users"
 )
 

@@ -1,4 +1,4 @@
-﻿namespace MinimalKafka.Stream.Aggregate;
+namespace MinimalKafka.Stream.Aggregate;
 
 /// <summary>
 /// Provides configuration options for aggregate processing.
@@ -19,5 +19,10 @@ public class AggregateProcessorOptions
     /// <summary>
     /// Gets or sets the Kafka topic.
     /// </summary>
-    public string Topic { get; set; } = default!;
+    public string StateTopic { get; set; } = default!;
+
+    /// <summary>
+    /// Gets or sets the event topic.
+    /// </summary>
+    public string EventsTopic { get; set; } = default!;
 }
