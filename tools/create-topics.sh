@@ -37,6 +37,9 @@ topics=(
   "uitgangspunten-met-aanvragers"
   "unknown-movies"
   "upload-file"
+  "users-events"
+  "users-errors"
+  "users"
 )
 
 for topic in "${topics[@]}"; do

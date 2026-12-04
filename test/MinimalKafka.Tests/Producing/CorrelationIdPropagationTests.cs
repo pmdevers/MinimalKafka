@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MinimalKafka.Producing;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
 using System.Text;
 
 namespace MinimalKafka.Tests.Producing;
@@ -27,6 +28,57 @@ public class CorrelationIdPropagationTests
     }
 
     [Fact]
+    public async Task ProduceAsync_ShouldSerializeAggregateEventPayloadAndSetTypeHeader()
+    {
+        var (producer, capture, _) = CreateProducer();
+        var headers = new KafkaHeaders();
+        headers.Set("custom", "value");
+        using (producer)
+        {
+            await producer.ProduceAsync("events", "key", new TestAggregateEvent("event"), headers);
+        }
+
+        Assert.Equal("TestAggregateEvent", headers[AggregateHeaders.EventTypeHeaderName]);
+        Assert.Equal("value", capture.Headers!["custom"]);
+        Assert.Equal(nameof(TestAggregateEvent), capture.Headers[AggregateHeaders.EventTypeHeaderName]);
+        Assert.Equal(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new TestAggregateEvent("event")),
+            capture.Value);
+    }
+
+    [Fact]
+    public async Task ProduceAsync_ShouldPreserveExplicitEventTypeHeader()
+    {
+        var (producer, capture, _) = CreateProducer();
+        var headers = new KafkaHeaders();
+        headers.Set(AggregateHeaders.EventTypeHeaderName, "ExplicitEvent");
+
+        using (producer)
+        {
+            await producer.ProduceAsync("events", "key", new TestAggregateEvent("event"), headers);
+        }
+
+        Assert.Equal("ExplicitEvent", capture.Headers![AggregateHeaders.EventTypeHeaderName]);
+    }
+
+    [Fact]
+    public async Task ProduceAsync_ShouldPreserveCopiedEventTypeHeaderForRawPayload()
+    {
+        var (producer, capture, _) = CreateProducer();
+        var source = KafkaHeaders.FromConfluent([new Header(AggregateHeaders.EventTypeHeaderName, Encoding.UTF8.GetBytes("ForwardedEvent"))]);
+        var headers = new KafkaHeaders(source);
+        var payload = new byte[] { 0x00, 0xFF, 0x42 };
+
+        using (producer)
+        {
+            await producer.ProduceAsync("events", Array.Empty<byte>(), payload, headers);
+        }
+
+        Assert.Equal("ForwardedEvent", capture.Headers![AggregateHeaders.EventTypeHeaderName]);
+        Assert.Equal(payload, capture.Value);
+    }
+
+    [Fact]
     public async Task ProduceAsync_ShouldGenerateCorrelationId_WhenMissingAndNoAmbientValue()
     {
         var (producer, capture, _) = CreateProducer();
@@ -44,10 +96,8 @@ public class CorrelationIdPropagationTests
     public async Task ProduceAsync_ShouldPreserveExplicitCorrelationId_WhenProvided()
     {
         var (producer, capture, _) = CreateProducer();
-        var headers = new Headers
-        {
-            new(CorrelationHeaders.CorrelationIdHeaderName, Encoding.UTF8.GetBytes("explicit-correlation"))
-        };
+        var headers = new KafkaHeaders();
+        headers.Set(CorrelationHeaders.CorrelationIdHeaderName, "explicit-correlation");
 
         using (producer)
         {
@@ -130,13 +180,17 @@ public class CorrelationIdPropagationTests
         }
     }
 
+    private sealed record TestAggregateEvent(string Name);
+
     private sealed class CapturingProducerMiddleware : IProducerMiddleware
     {
-        public Headers? Headers { get; private set; }
+        public KafkaHeaders? Headers { get; private set; }
+        public byte[]? Value { get; private set; }
 
         public Task InvokeAsync(ProducerContext context, ProducerDelegate next)
         {
             Headers = context.Headers;
+            Value = context.Value;
             context.DeliveryResult = new DeliveryResult<byte[], byte[]>();
             return Task.CompletedTask;
         }

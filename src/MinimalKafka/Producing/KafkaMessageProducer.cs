@@ -2,6 +2,7 @@ using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream.Aggregate;
 using System.Text;
 
 namespace MinimalKafka.Producing;
@@ -21,7 +22,7 @@ internal sealed class KafkaMessageProducer(
         string topic,
         TKey key,
         TValue value,
-        Headers? headers = null,
+        KafkaHeaders? headers = null,
         string? format = null,
         CancellationToken cancellationToken = default)
     {
@@ -41,6 +42,11 @@ internal sealed class KafkaMessageProducer(
                 : inheritedCorrelationId;
 
             CorrelationHeaders.SetCorrelationId(messageHeaders, correlationId);
+        }
+
+        if (!AggregateHeaders.ContainsEventType(messageHeaders))
+        {
+            AggregateHeaders.SetEventType(messageHeaders, value.GetType().Name);
         }
 
         // Raw bytes are sent as-is. Other values use the topic format; the schema subject is derived from the physical topic name.
@@ -65,14 +71,7 @@ internal sealed class KafkaMessageProducer(
         var context = new ProducerContext(topicName, keyPayload, payload, messageHeaders, cancellationToken);
 
         await using var scope = scopeFactory.CreateAsyncScope();
-        var middleware = scope.ServiceProvider.GetServices<IProducerMiddleware>().ToArray();
-        ProducerDelegate pipeline = PublishAsync;
-        for (var index = middleware.Length - 1; index >= 0; index--)
-        {
-            var current = middleware[index];
-            var next = pipeline;
-            pipeline = producerContext => current.InvokeAsync(producerContext, next);
-        }
+        var pipeline = ProducerPipelineComposer.Compose(PublishAsync, scope.ServiceProvider);
 
         await pipeline(context).ConfigureAwait(false);
         return context.DeliveryResult
@@ -87,7 +86,7 @@ internal sealed class KafkaMessageProducer(
             {
                 Key = context.Key,
                 Value = context.Value,
-                Headers = context.Headers
+                Headers = context.Headers.AsConfluentHeaders()
             },
             context.CancellationToken).ConfigureAwait(false);
 
