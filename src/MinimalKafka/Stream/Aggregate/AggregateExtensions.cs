@@ -32,18 +32,21 @@ public static class AggregateExtensions
         /// </summary>
         /// <typeparam name="TKey">The type of the message key.</typeparam>
         /// <typeparam name="TState">The type of the aggregate state.</typeparam>
-        /// <param name="config"></param>
+        /// <param name="config">Configures the required event, state, and error topics.</param>
         /// <returns>A <see cref="TopicBuilder"/> configured to process messages from the specified topic.</returns>
         public TopicBuilder MapProjector<TKey, TState>(Action<AggregateProcessorOptions>? config = default)
             where TKey : notnull
             where TState : notnull
         {
-            var o = new AggregateProcessorOptions();
-            config?.Invoke(o);
+            var options = new AggregateProcessorOptions();
+            config?.Invoke(options);
+            ArgumentException.ThrowIfNullOrWhiteSpace(options.EventsTopic);
+            ArgumentException.ThrowIfNullOrWhiteSpace(options.StateTopic);
+            ArgumentException.ThrowIfNullOrWhiteSpace(options.ErrorTopic);
 
-            return builder.MapTopic(o.EventsTopic, (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
+            return builder.MapTopic(options.EventsTopic, (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
             {
-                var processor = ActivatorUtilities.CreateInstance<AggregateProcessor<TKey, TState>>(context.RequestServices, o);
+                var processor = ActivatorUtilities.CreateInstance<AggregateProcessor<TKey, TState>>(context.RequestServices, options);
                 return processor.ProcessAsync(context, key, cancellationToken);
             });
         }

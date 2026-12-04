@@ -74,7 +74,7 @@ public sealed class AggregateProcessor<TKey, TState>(
 
         await store.SaveAsync(key, result.State, context.Offset, cancellationToken);
         await context.Producer.ProduceAsync(
-            options.Topic,
+            options.StateTopic,
             key,
             result.State,
             cancellationToken: cancellationToken);

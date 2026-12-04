@@ -104,7 +104,7 @@ public class AggregateWireContractTests
     }
 
     private static AggregateProcessor<string, User> CreateProcessor(IAggregateStore<string, User> store) =>
-        new(store, new UserProjector(), new AggregateProcessorOptions { Topic = "users", ErrorTopic = "errors" });
+        new(store, new UserProjector(), new AggregateProcessorOptions { StateTopic = "users", ErrorTopic = "errors" });
 
     private static KafkaContext CreateContext(IKafkaProducer producer, byte[] payload, string format, IKafkaSerializerRegistry? serializers = null) =>
         new(new ConsumeResult<byte[], byte[]>

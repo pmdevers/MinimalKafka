@@ -12,7 +12,7 @@ using MinimalKafka.Stream.Aggregate;
 		return eventType switch
 		{
 {{Cases}}
-			_ => global::MinimalKafka.Stream.Aggregate.ApplyResults<{{StateType}}>.Fail($"Unhandled event type '{eventType}' for projector '{{ClassName}}'")
+			_ => global::MinimalKafka.Stream.Aggregate.ApplyResults<{{StateType}}>.Fail($"Unhandled event type '{eventType}' for projector '{{DisplayName}}'")
 		};
 	}
 }

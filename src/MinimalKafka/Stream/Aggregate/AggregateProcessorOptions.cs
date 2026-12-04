@@ -3,7 +3,7 @@ namespace MinimalKafka.Stream.Aggregate;
 /// <summary>
 /// Provides configuration options for aggregate processing.
 /// </summary>
-/// <remarks>Specifies the input topic, error topic, and whether missing aggregate state is created.</remarks>
+/// <remarks>Specifies the event, state, and error topics, and whether missing aggregate state is created.</remarks>
 public class AggregateProcessorOptions
 {
     /// <summary>
@@ -17,7 +17,7 @@ public class AggregateProcessorOptions
     public string ErrorTopic { get; set; } = default!;
 
     /// <summary>
-    /// Gets or sets the Kafka topic.
+    /// Gets or sets the Kafka topic used for aggregate state output.
     /// </summary>
     public string StateTopic { get; set; } = default!;
 

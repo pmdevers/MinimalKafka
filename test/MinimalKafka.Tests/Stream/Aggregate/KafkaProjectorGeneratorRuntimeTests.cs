@@ -49,6 +49,22 @@ public class KafkaProjectorGeneratorRuntimeTests
     }
 
     [Fact]
+    public void GeneratedApply_ShouldGenerateForProjectorsInDistinctNamespaces()
+    {
+        typeof(IAggregateProjector<int>).IsAssignableFrom(typeof(global::A.B.Projector)).Should().BeTrue();
+        typeof(IAggregateProjector<int>).IsAssignableFrom(typeof(global::A_B.Projector)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GeneratedApply_ShouldEscapeKeywordProjectorNameAndPreserveDisplayName()
+    {
+        var result = await new @class().ApplyAsync(CreateContext("Unknown", []), 0, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Unhandled event type 'Unknown' for projector 'class'");
+    }
+
+    [Fact]
     public async Task GeneratedApply_ShouldFailForMissingEventType()
     {
         UserProjector projector = new();
@@ -153,3 +169,23 @@ public sealed record UserCreated(string UserId, string Name);
 public sealed record UserNameChanged(string UserId, string Name);
 public sealed record Increment(int Amount);
 public sealed record SetValue<T>(T Value);
+
+[AggregateProjector<int>]
+public partial class PartialProjector
+{
+    public static ApplyResults<int> Apply(int current, PartialEvent value) => ApplyResults<int>.Ok(current + value.Amount);
+}
+
+[System.Diagnostics.DebuggerDisplay("Partial projector")]
+public partial class PartialProjector;
+
+public sealed record PartialEvent(int Amount);
+
+[AggregateProjector<int>]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006:Naming Styles", Justification = "Needed for unittests")]
+public partial class @class
+{
+    public static ApplyResults<int> Apply(int current, KeywordEvent value) => ApplyResults<int>.Ok(current + value.Amount);
+}
+
+public sealed record KeywordEvent(int Amount);

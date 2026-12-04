@@ -69,10 +69,10 @@ public static class FeatureExtentions
             app.MapPost(CreateUser.Route, CreateUser.HandleAsync);
             app.MapPost(ChangeUsername.Route, ChangeUsername.HandleAsync);
 
-            app.MapProjector<string, User>(StreamTopics.UserEvents,
-                config =>
+            app.MapProjector<string, User>(config =>
                 {
-                    config.Topic = "users";
+                    config.EventsTopic = StreamTopics.UserEvents;
+                    config.StateTopic = "users";
                     config.ErrorTopic = "users-errors";
                 });
 

@@ -58,6 +58,14 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor _nestedProjectorNotSupported = new(
+        id: "MKP006",
+        title: "Nested projector types are not supported",
+        messageFormat: "Type '{0}' is nested and Kafka projector source generation currently supports only top-level classes",
+        category: "MinimalKafka.Generators",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     private sealed class Candidate(INamedTypeSymbol typeSymbol, ImmutableArray<AttributeData> attributes, Location? location)
     {
         public INamedTypeSymbol TypeSymbol { get; } = typeSymbol;
@@ -98,7 +106,10 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         }
 
         var attributes = typeSymbol.GetAttributes()
-            .Where(attribute => IsKafkaProjectorAttribute(attribute.AttributeClass))
+            .Where(attribute =>
+                IsKafkaProjectorAttribute(attribute.AttributeClass) &&
+                attribute.ApplicationSyntaxReference is { } reference &&
+                reference.GetSyntax(cancellationToken).AncestorsAndSelf().Any(node => node == classDeclaration))
             .ToImmutableArray();
         return attributes.IsEmpty ? null : new Candidate(typeSymbol, attributes, classDeclaration.Identifier.GetLocation());
     }
@@ -117,6 +128,12 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         if (type.TypeParameters.Length > 0)
         {
             context.ReportDiagnostic(Diagnostic.Create(_genericProjectorNotSupported, location, type.Name));
+            return;
+        }
+
+        if (type.ContainingType is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(_nestedProjectorNotSupported, location, type.Name));
             return;
         }
 
@@ -186,7 +203,8 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         {
             ["Namespace"] = namespaceDeclaration,
             ["Accessibility"] = GetAccessibility(type.DeclaredAccessibility),
-            ["ClassName"] = type.Name,
+            ["ClassName"] = EscapeIdentifier(type.Name),
+            ["DisplayName"] = type.Name,
             ["StateType"] = stateType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             ["NullableState"] = stateType.IsValueType ? string.Empty : "?",
             ["Cases"] = string.Join("\n", caseLines)
@@ -228,6 +246,14 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         return parameter.NullableAnnotation == NullableAnnotation.Annotated ? "current" : "current!";
     }
 
+    private static string EscapeIdentifier(string identifier)
+    {
+        return SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None ||
+            SyntaxFacts.GetContextualKeywordKind(identifier) != SyntaxKind.None
+            ? $"@{identifier}"
+            : identifier;
+    }
+
     private static bool IsPartial(INamedTypeSymbol type)
     {
         return type.DeclaringSyntaxReferences
@@ -254,9 +280,9 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
     {
         return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             .Replace("global::", string.Empty)
+            .Replace("@", string.Empty)
             .Replace('<', '_')
             .Replace('>', '_')
-            .Replace('.', '_')
             + ".KafkaProjector.g.cs";
     }
 }

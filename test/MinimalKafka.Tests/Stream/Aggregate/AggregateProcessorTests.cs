@@ -19,7 +19,7 @@ public class AggregateProcessorTests
         var processor = new AggregateProcessor<string, User>(
             store,
             new UserProjector(),
-            new AggregateProcessorOptions { Topic = "users", ErrorTopic = "errors" });
+            new AggregateProcessorOptions { StateTopic = "users", ErrorTopic = "errors" });
         var serializers = new MessageSerializerRegistry(
             [new JsonMessageSerializer(Options.Create(new SerializationOptions()))],
             Options.Create(new SerializationOptions()));
@@ -48,6 +48,7 @@ public class AggregateProcessorTests
 
         Assert.Equal(new User("u-current", "current"), store.SavedState);
         Assert.Equal(store.SavedState, producer.ProducedValue);
+        Assert.Equal("users", producer.ProducedTopic);
     }
 
     private sealed class CapturingStore : IAggregateStore<string, User>
@@ -67,6 +68,7 @@ public class AggregateProcessorTests
     private sealed class CapturingProducer : IKafkaProducer
     {
         public object? ProducedValue { get; private set; }
+        public string? ProducedTopic { get; private set; }
 
         public Task<DeliveryResult<byte[], byte[]>> ProduceAsync<TKey, TValue>(
             string topic,
@@ -77,6 +79,7 @@ public class AggregateProcessorTests
             CancellationToken cancellationToken = default)
         {
             ProducedValue = value;
+            ProducedTopic = topic;
             return Task.FromResult(new DeliveryResult<byte[], byte[]>());
         }
     }

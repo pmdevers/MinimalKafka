@@ -21,16 +21,26 @@ public partial class UserProjector
         }
     }
 
-    public static ApplyResults<User> Apply(User current, UserNameChanged @event)
+    public static ApplyResults<User> Apply(User? current, UserNameChanged @event)
     {
+        if (current is null)
+        {
+            return ApplyResults<User>.Fail("User does not exist.");
+        }
+
         return current with
         {
             Name = @event.Name
         };
     }
 
-    public static ApplyResults<User> Apply(User current, UserPasswordChanged @event)
+    public static ApplyResults<User> Apply(User? current, UserPasswordChanged @event)
     {
+        if (current is null)
+        {
+            return ApplyResults<User>.Fail("User does not exist.");
+        }
+
         return current with
         {
             PasswordHash = @event.PasswordHash

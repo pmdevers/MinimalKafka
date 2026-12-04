@@ -44,7 +44,10 @@ internal sealed class KafkaMessageProducer(
             CorrelationHeaders.SetCorrelationId(messageHeaders, correlationId);
         }
 
-        AggregateHeaders.SetEventType(messageHeaders, value.GetType().Name);
+        if (!AggregateHeaders.ContainsEventType(messageHeaders))
+        {
+            AggregateHeaders.SetEventType(messageHeaders, value.GetType().Name);
+        }
 
         // Raw bytes are sent as-is. Other values use the topic format; the schema subject is derived from the physical topic name.
         var keyPayload = key switch

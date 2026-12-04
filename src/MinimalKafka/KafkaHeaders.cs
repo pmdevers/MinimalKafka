@@ -21,6 +21,17 @@ public sealed class KafkaHeaders : IEnumerable<KeyValuePair<string, string?>>
         ArgumentNullException.ThrowIfNull(values);
 
         _headers = [];
+        if (values is KafkaHeaders source)
+        {
+            foreach (var header in source._headers)
+            {
+                var bytes = header.GetValueBytes();
+                _headers.Add(header.Key, bytes?.ToArray());
+            }
+
+            return;
+        }
+
         foreach (var (key, value) in values)
         {
             Add(key, value);
