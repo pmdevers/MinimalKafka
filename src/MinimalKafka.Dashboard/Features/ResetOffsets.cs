@@ -51,9 +51,7 @@ internal static class ResetOffsets
 
         var updatedCount = await dashboard.ResetConsumerGroupOffsetsAsync(
             groupId,
-            request.Offsets
-                .Select(offset => new Domain.Models.ConsumerOffsetReset(offset.Topic, offset.Partition, offset.Offset))
-                .ToArray(),
+            [.. request.Offsets.Select(offset => new Domain.Models.ConsumerOffsetReset(offset.Topic, offset.Partition, offset.Offset))],
             cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
 
         return Results.Ok(new Response(groupId, updatedCount));

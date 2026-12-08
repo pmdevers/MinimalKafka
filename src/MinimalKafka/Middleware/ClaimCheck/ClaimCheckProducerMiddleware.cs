@@ -31,7 +31,9 @@ public sealed class ClaimCheckProducerMiddleware(
 
         var size = context.Value.Length;
         var claimId = await store.StoreAsync(context.Value, context.CancellationToken).ConfigureAwait(false);
-        logger.LogDebug("Stored {Size} byte payload for {Topic} as claim {ClaimId}.", size, context.Topic, claimId);
+
+        if (logger.IsEnabled(LogLevel.Debug))
+            logger.LogDebug("Stored {Size} byte payload for {Topic} as claim {ClaimId}.", size, context.Topic, claimId);
 
         context.Headers.Set(settings.HeaderName, claimId);
         context.Value = [];

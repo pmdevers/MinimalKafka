@@ -31,18 +31,16 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
             throw new InvalidOperationException($"Unable to describe consumer group '{group.GroupId}': {group.Error.Reason}");
         }
 
-        return group.Members
+        return [.. group.Members
             .Select(member => new Member(
                 member.ConsumerId,
                 member.ClientId,
                 member.GroupInstanceId,
                 member.Host,
-                member.Assignment.TopicPartitions
+                [.. member.Assignment.TopicPartitions
                     .Select(topicPartition => $"{topicPartition.Topic}[{topicPartition.Partition.Value}]")
-                    .OrderBy(value => value, StringComparer.Ordinal)
-                    .ToArray()))
-            .OrderBy(member => member.ClientId, StringComparer.Ordinal)
-            .ToArray();
+                    .OrderBy(value => value, StringComparer.Ordinal)]))
+            .OrderBy(member => member.ClientId, StringComparer.Ordinal)];
     }
 
     public async Task<OffsetInfo[]> GetConsumerGroupOffsetsAsync(string groupId, Domain.Models.TopicPartition[] topicPartitions, CancellationToken cancellationToken)
@@ -72,7 +70,7 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
             groupOffsets.Partitions.Select(offset => offset.TopicPartition),
             cancellationToken).ConfigureAwait(false);
 
-        return groupOffsets.Partitions
+        return [.. groupOffsets.Partitions
             .Select(offset =>
             {
                 var high = watermarks.TryGetValue(offset.TopicPartition, out var watermark) ? watermark.High : 0;
@@ -87,8 +85,7 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
                     lag);
             })
             .OrderBy(entry => entry.Topic, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Partition)
-            .ToArray();
+            .ThenBy(entry => entry.Partition)];
     }
 
     public Task<Domain.Models.TopicPartition[]> GetTopicPartitionsAsync(string[] topics, CancellationToken cancellationToken)
@@ -162,7 +159,7 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
 
         if (topicMetadata is null || topicMetadata.Partitions.Count == 0)
         {
-            return Array.Empty<TopicMessage>();
+            return [];
         }
 
         var topicPartitions = topicMetadata.Partitions
@@ -196,7 +193,7 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
 
         if (assignments.Count == 0)
         {
-            return Array.Empty<TopicMessage>();
+            return [];
         }
 
         _consumer.Assign(assignments);
@@ -238,14 +235,13 @@ internal sealed class KafkaDashboard(IOptions<KafkaOptions> options) : IKafkaDas
             }
         }
 
-        return captured
+        return [.. captured
             .OrderByDescending(message => message.Timestamp)
             .ThenByDescending(message => message.Offset)
             .Take(count)
             .OrderBy(message => message.Timestamp)
             .ThenBy(message => message.Partition)
-            .ThenBy(message => message.Offset)
-            .ToArray();
+            .ThenBy(message => message.Offset)];
     }
 
     private async Task<Dictionary<Confluent.Kafka.TopicPartition, PartitionWatermark>> GetWatermarksAsync(

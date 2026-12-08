@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using MinimalKafka.Middleware.ClaimCheck;
 
 namespace Examples.Infrastructure.ClaimCheck;
@@ -7,19 +7,17 @@ public static class ClaimCheckStorageServiceExtensions
 {
     extension(IServiceCollection services)
     {
-        public IServiceCollection AddClaimCheckStorage(IConfiguration configuration)
+        public IServiceCollection AddClaimCheckStorage()
         {
-            var section = configuration.GetSection(ClaimCheckStorageOptions.SectionName);
-
             services
                 .AddOptions<ClaimCheckStorageOptions>()
-                .Bind(section);
+                .BindConfiguration(ClaimCheckStorageOptions.SectionName);
 
-            var options = section.Get<ClaimCheckStorageOptions>() ?? new ClaimCheckStorageOptions();
-            if (options.Provider == ClaimCheckStoreProvider.AzureBlob)
+            services.AddSingleton<IClaimCheckStore>(sp =>
             {
-                services.AddSingleton<IClaimCheckStore, AzureBlobClaimCheckStore>();
-            }
+                var options = sp.GetRequiredService<IOptions<ClaimCheckStorageOptions>>();
+                return ClaimCheckStoreFactory.GetProvider(sp, options);
+            });
 
             return services;
         }

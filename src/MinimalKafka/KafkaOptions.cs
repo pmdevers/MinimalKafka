@@ -9,6 +9,11 @@ namespace MinimalKafka;
 public sealed class KafkaOptions
 {
     /// <summary>
+    /// The name of the Kafka configuration section.
+    /// </summary>
+    public const string SectionName = "Kafka";
+
+    /// <summary>
     /// Indicates whether the Kafka consumer should start automatically when the application starts.
     /// </summary>
     public bool StartAtStartup { get; set; } = true;

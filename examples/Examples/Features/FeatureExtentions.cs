@@ -1,4 +1,3 @@
-using Examples.Domain;
 using Examples.Features.Aggregates;
 using Examples.Features.Basic;
 using Examples.Features.ClaimCheck;
@@ -66,14 +65,15 @@ public static class FeatureExtentions
             app.MapStream<Guid, PayedOrder>(StreamTopics.PayedOrders)
                 .Branch(RiskProcessor.ConfigureBranches);
 
+            app.MapGet(GetUser.Route, GetUser.HandleAsync);
             app.MapPost(CreateUser.Route, CreateUser.HandleAsync);
             app.MapPost(ChangeUsername.Route, ChangeUsername.HandleAsync);
 
-            app.MapProjector<string, User>(config =>
+            app.MapProjector<UserProjector>(config =>
                 {
-                    config.EventsTopic = StreamTopics.UserEvents;
-                    config.StateTopic = "users";
-                    config.ErrorTopic = "users-errors";
+                    config.EventsTopic = UserProjector.EventsTopic;
+                    config.StateTopic = UserProjector.StateTopic;
+                    config.ErrorTopic = UserProjector.ErrorTopic;
                 });
 
             return app;

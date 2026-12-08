@@ -8,7 +8,6 @@ public static class StreamTopics
     public const string LowRiskOrders = "low-risk-orders";
     public const string MediumRiskOrders = "medium-risk-orders";
     public const string HighRiskOrders = "high-risk-orders";
-    public const string UserEvents = "users-events";
 }
 
 public sealed record OrderPlaced(Guid Id, string CustomerName, decimal Amount);

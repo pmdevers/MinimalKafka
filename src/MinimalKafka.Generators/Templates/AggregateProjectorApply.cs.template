@@ -1,0 +1,12 @@
+	public async global::System.Threading.Tasks.Task<global::MinimalKafka.Stream.Aggregate.ApplyResults<{{StateType}}>> ApplyAsync(global::MinimalKafka.KafkaContext context, {{KeyParameter}}{{StateType}}{{NullableState}} current, global::System.Threading.CancellationToken cancellationToken)
+	{
+		if (!context.Headers.TryGetValue(global::MinimalKafka.Stream.Aggregate.AggregateHeaders.EventTypeHeaderName, out var eventType))
+		{
+			return global::MinimalKafka.Stream.Aggregate.ApplyResults<{{StateType}}>.Fail($"Missing '{(global::MinimalKafka.Stream.Aggregate.AggregateHeaders.EventTypeHeaderName)}' header in Kafka message.");
+		}
+		return eventType switch
+		{
+{{Cases}}
+			_ => global::MinimalKafka.Stream.Aggregate.ApplyResults<{{StateType}}>.Fail($"Unhandled event type '{eventType}' for projector '{{DisplayName}}'")
+		};
+	}

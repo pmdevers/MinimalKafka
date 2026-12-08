@@ -1,1 +1,1 @@
-			{{EventName}} => Apply({{CurrentArgument}}, await context.Deserialize<{{EventType}}>(cancellationToken).ConfigureAwait(false)),
+			{{EventName}} => {{Expression}},
