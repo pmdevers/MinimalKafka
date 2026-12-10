@@ -201,15 +201,15 @@ public class KeyedProjectorMappingTests
     [Fact]
     public async Task MapProjector_UsesProcessorForTwoParameterHandler()
     {
-        var store = Substitute.For<IAggregateStore<string, User>>();
-        store.GetAsync("first", CancellationToken.None).Returns(Task.FromResult<Aggregate<User>?>(null));
+        var store = Substitute.For<IAggregateStore<string, TestUser>>();
+        store.GetAsync("first", CancellationToken.None).Returns(Task.FromResult<Aggregate<TestUser>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
         services.AddSingleton(store);
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        app.MapProjector<string, User, UserProjector>(options =>
+        app.MapProjector<string, TestUser, TestUserProjector>(options =>
         {
             options.EventsTopic = "events";
             options.StateTopic = "state";
@@ -223,16 +223,16 @@ public class KeyedProjectorMappingTests
                 Message = new Message<byte[], byte[]>
                 {
                     Key = "first"u8.ToArray(),
-                    Value = JsonSerializer.SerializeToUtf8Bytes(new UserCreated("first", "Pat")),
+                    Value = JsonSerializer.SerializeToUtf8Bytes(new TestUserCreated("first", "Pat")),
                     Headers = []
                 }
             }, producer, provider, CancellationToken.None);
-        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));
 
         await provider.GetRequiredService<TopicRegistry>().Topics["events"].Handler(context);
 
-        await store.Received(1).SaveAsync("first", new User("first", "Pat"), 1, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("state", "first", new User("first", "Pat"), null, null, CancellationToken.None);
+        await store.Received(1).SaveAsync("first", new TestUser("first", "Pat"), 1, CancellationToken.None);
+        await producer.Received(1).ProduceAsync("state", "first", new TestUser("first", "Pat"), null, null, CancellationToken.None);
     }
 
     [Fact]
