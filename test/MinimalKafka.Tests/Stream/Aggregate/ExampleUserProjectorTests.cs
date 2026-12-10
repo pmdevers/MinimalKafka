@@ -12,7 +12,7 @@ public class ExampleUserProjectorTests
 
         Assert.False(result.Success);
         Assert.Null(result.State);
-        Assert.Equal("TestUser does not exist.", result.Message);
+        Assert.Equal("User does not exist.", result.Message);
     }
 
     [Fact]
@@ -22,7 +22,7 @@ public class ExampleUserProjectorTests
 
         Assert.False(result.Success);
         Assert.Null(result.State);
-        Assert.Equal("TestUser does not exist.", result.Message);
+        Assert.Equal("User does not exist.", result.Message);
     }
 
     [Fact]
