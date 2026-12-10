@@ -1,7 +1,7 @@
 using MinimalKafka.Stream.Aggregate;
 using MinimalKafka.Tests.Stream.Aggregate;
 
-[AggregateProjector<int>]
+[AggregateProjector<string, int>]
 internal partial class GlobalNamespaceProjector
 {
     public static ApplyResults<int> Apply(int current, Increment value) =>

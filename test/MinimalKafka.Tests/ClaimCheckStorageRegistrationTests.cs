@@ -15,7 +15,8 @@ public class ClaimCheckStorageRegistrationTests
             new KeyValuePair<string, string?>("ClaimCheck:Storage:Provider", ClaimCheckStoreProvider.FileSystem.ToString())
         ]);
 
-        services.AddClaimCheckStorage(configuration);
+        services.AddSingleton(configuration);
+        services.AddClaimCheckStorage();
         services.AddMinimalKafka(builder => builder.WithClaimCheck());
 
         using var serviceProvider = services.BuildServiceProvider();
@@ -35,7 +36,8 @@ public class ClaimCheckStorageRegistrationTests
             new KeyValuePair<string, string?>("ClaimCheck:Storage:AzureBlob:BlobPrefix", "tests")
         ]);
 
-        services.AddClaimCheckStorage(configuration);
+        services.AddSingleton(configuration);
+        services.AddClaimCheckStorage();
         services.AddMinimalKafka(builder => builder.WithClaimCheck());
 
         using var serviceProvider = services.BuildServiceProvider();

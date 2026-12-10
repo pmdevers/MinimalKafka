@@ -13,37 +13,37 @@ public class KafkaProjectorGeneratorRuntimeTests
     [Fact]
     public async Task GeneratedApply_ShouldDispatchToMatchingEventHandler()
     {
-        UserProjector projector = new();
-        var createdContext = CreateContext(nameof(UserCreated), JsonSerializer.SerializeToUtf8Bytes(new UserCreated("u-1", "pat")));
-        var renamedContext = CreateContext(nameof(UserNameChanged), JsonSerializer.SerializeToUtf8Bytes(new UserNameChanged("u-1", "sam")));
+        TestUserProjector projector = new();
+        var createdContext = CreateContext(nameof(TestUserCreated), JsonSerializer.SerializeToUtf8Bytes(new TestUserCreated("u-1", "pat")));
+        var renamedContext = CreateContext(nameof(TestUserNameChanged), JsonSerializer.SerializeToUtf8Bytes(new TestUserNameChanged("u-1", "sam")));
 
-        var created = await projector.ApplyAsync(createdContext, null, CancellationToken.None);
-        var renamed = await projector.ApplyAsync(renamedContext, created.State, CancellationToken.None);
+        var created = await projector.ApplyAsync(createdContext, "u-1", null, CancellationToken.None);
+        var renamed = await projector.ApplyAsync(renamedContext, "u-1", created.State, CancellationToken.None);
 
         created.Success.Should().BeTrue();
-        created.State.Should().Be(new User("u-1", "pat"));
+        created.State.Should().Be(new TestUser("u-1", "pat"));
         renamed.Success.Should().BeTrue();
-        renamed.State.Should().Be(new User("u-1", "sam"));
+        renamed.State.Should().Be(new TestUser("u-1", "sam"));
     }
 
     [Fact]
     public async Task GeneratedApply_ShouldFailForUnhandledEventType()
     {
-        var projector = new UserProjector();
+        var projector = new TestUserProjector();
 
-        var result = await projector.ApplyAsync(CreateContext("Unknown", []), new User("u-2", "alex"), CancellationToken.None);
+        var result = await projector.ApplyAsync(CreateContext("Unknown", []), "u-2", new TestUser("u-2", "alex"), CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.State.Should().BeNull();
-        result.Message.Should().Be("Unhandled event type 'Unknown' for projector 'UserProjector'");
+        result.Message.Should().Be("Unhandled event type 'Unknown' for projector 'TestUserProjector'");
     }
 
     [Fact]
     public async Task GeneratedApply_ShouldRejectInvalidPayload()
     {
-        UserProjector projector = new();
+        TestUserProjector projector = new();
 
-        var act = () => projector.ApplyAsync(CreateContext(nameof(UserCreated), "[]"u8.ToArray()), null, CancellationToken.None);
+        var act = () => projector.ApplyAsync(CreateContext(nameof(TestUserCreated), "[]"u8.ToArray()), "u-1", null, CancellationToken.None);
 
         await act.Should().ThrowAsync<JsonException>();
     }
@@ -51,14 +51,14 @@ public class KafkaProjectorGeneratorRuntimeTests
     [Fact]
     public void GeneratedApply_ShouldGenerateForProjectorsInDistinctNamespaces()
     {
-        typeof(IAggregateProjector<int>).IsAssignableFrom(typeof(global::A.B.Projector)).Should().BeTrue();
-        typeof(IAggregateProjector<int>).IsAssignableFrom(typeof(global::A_B.Projector)).Should().BeTrue();
+        typeof(IAggregateProjector<string, int>).IsAssignableFrom(typeof(global::A.B.Projector)).Should().BeTrue();
+        typeof(IAggregateProjector<string, int>).IsAssignableFrom(typeof(global::A_B.Projector)).Should().BeTrue();
     }
 
     [Fact]
     public async Task GeneratedApply_ShouldEscapeKeywordProjectorNameAndPreserveDisplayName()
     {
-        var result = await new @class().ApplyAsync(CreateContext("Unknown", []), 0, CancellationToken.None);
+        var result = await new @class().ApplyAsync(CreateContext("Unknown", []), "key", 0, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Message.Should().Be("Unhandled event type 'Unknown' for projector 'class'");
@@ -67,9 +67,9 @@ public class KafkaProjectorGeneratorRuntimeTests
     [Fact]
     public async Task GeneratedApply_ShouldFailForMissingEventType()
     {
-        UserProjector projector = new();
+        TestUserProjector projector = new();
 
-        var result = await projector.ApplyAsync(CreateContext(null, []), null, CancellationToken.None);
+        var result = await projector.ApplyAsync(CreateContext(null, []), "u-1", null, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Message.Should().Contain(AggregateHeaders.EventTypeHeaderName);
@@ -78,9 +78,9 @@ public class KafkaProjectorGeneratorRuntimeTests
     [Fact]
     public async Task GeneratedApply_ShouldRejectNullPayload()
     {
-        UserProjector projector = new();
+        TestUserProjector projector = new();
 
-        var act = () => projector.ApplyAsync(CreateContext(nameof(UserCreated), null), null, CancellationToken.None);
+        var act = () => projector.ApplyAsync(CreateContext(nameof(TestUserCreated), null), "u-1", null, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*payload is null*");
     }
@@ -90,7 +90,7 @@ public class KafkaProjectorGeneratorRuntimeTests
     {
         CounterProjector projector = new();
 
-        var result = await projector.ApplyAsync(CreateContext(nameof(Increment), JsonSerializer.SerializeToUtf8Bytes(new Increment(2))), 3, CancellationToken.None);
+        var result = await projector.ApplyAsync(CreateContext(nameof(Increment), JsonSerializer.SerializeToUtf8Bytes(new Increment(2))), Guid.Empty, 3, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.State.Should().Be(5);
@@ -101,7 +101,7 @@ public class KafkaProjectorGeneratorRuntimeTests
     {
         CounterProjector projector = new();
 
-        var result = await projector.ApplyAsync(CreateContext(typeof(SetValue<int>).Name, JsonSerializer.SerializeToUtf8Bytes(new SetValue<int>(7))), 3, CancellationToken.None);
+        var result = await projector.ApplyAsync(CreateContext(typeof(SetValue<int>).Name, JsonSerializer.SerializeToUtf8Bytes(new SetValue<int>(7))), Guid.Empty, 3, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.State.Should().Be(7);
@@ -115,7 +115,7 @@ public class KafkaProjectorGeneratorRuntimeTests
         global::GlobalNamespaceProjector projector = new();
         var context = CreateContext(nameof(Increment), JsonSerializer.SerializeToUtf8Bytes(new Increment(amount)));
 
-        var result = await projector.ApplyAsync(context, 3, CancellationToken.None);
+        var result = await projector.ApplyAsync(context, "key", 3, CancellationToken.None);
 
         result.Success.Should().Be(success);
         result.State.Should().Be(state);
@@ -139,24 +139,24 @@ public class KafkaProjectorGeneratorRuntimeTests
     }
 }
 
-[AggregateProjector<User>]
-public partial class UserProjector
+[AggregateProjector<string, TestUser>]
+public partial class TestUserProjector
 {
-    public static ApplyResults<User> Apply(User current, UserCreated @event)
+    public static ApplyResults<TestUser> Apply(TestUser current, TestUserCreated @event)
     {
-        return ApplyResults<User>.Ok(new User(@event.UserId, @event.Name));
+        return ApplyResults<TestUser>.Ok(new TestUser(@event.UserId, @event.Name));
     }
 
-    public static ApplyResults<User> Apply(User current, UserNameChanged @event)
+    public static ApplyResults<TestUser> Apply(TestUser current, TestUserNameChanged @event)
     {
-        return ApplyResults<User>.Ok(current with
+        return ApplyResults<TestUser>.Ok(current with
         {
             Name = @event.Name
         });
     }
 }
 
-[AggregateProjector<int>]
+[AggregateProjector<Guid, int>]
 public partial class CounterProjector
 {
     public static ApplyResults<int> Apply(int current, Increment value) => ApplyResults<int>.Ok(current + value.Amount);
@@ -164,13 +164,13 @@ public partial class CounterProjector
     public static ApplyResults<int> Apply(int current, SetValue<int> value) => ApplyResults<int>.Ok(value.Value);
 }
 
-public sealed record User(string UserId, string Name);
-public sealed record UserCreated(string UserId, string Name);
-public sealed record UserNameChanged(string UserId, string Name);
+public sealed record TestUser(string UserId, string Name);
+public sealed record TestUserCreated(string UserId, string Name);
+public sealed record TestUserNameChanged(string UserId, string Name);
 public sealed record Increment(int Amount);
 public sealed record SetValue<T>(T Value);
 
-[AggregateProjector<int>]
+[AggregateProjector<string, int>]
 public partial class PartialProjector
 {
     public static ApplyResults<int> Apply(int current, PartialEvent value) => ApplyResults<int>.Ok(current + value.Amount);
@@ -181,7 +181,7 @@ public partial class PartialProjector;
 
 public sealed record PartialEvent(int Amount);
 
-[AggregateProjector<int>]
+[AggregateProjector<string, int>]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006:Naming Styles", Justification = "Needed for unittests")]
 public partial class @class
 {

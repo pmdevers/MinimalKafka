@@ -1,6 +1,6 @@
 namespace A.B
 {
-    [global::MinimalKafka.Stream.Aggregate.AggregateProjector<int>]
+    [global::MinimalKafka.Stream.Aggregate.AggregateProjector<string, int>]
     public partial class Projector
     {
         public static global::MinimalKafka.Stream.Aggregate.ApplyResults<int> Apply(int current, Event value) =>
@@ -12,7 +12,7 @@ namespace A.B
 
 namespace A_B
 {
-    [global::MinimalKafka.Stream.Aggregate.AggregateProjector<int>]
+    [global::MinimalKafka.Stream.Aggregate.AggregateProjector<string, int>]
     public partial class Projector
     {
         public static global::MinimalKafka.Stream.Aggregate.ApplyResults<int> Apply(int current, Event value) =>

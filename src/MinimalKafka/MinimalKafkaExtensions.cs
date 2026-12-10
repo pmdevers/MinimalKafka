@@ -23,7 +23,9 @@ public static class MinimalKafkaExtensions
         /// <summary>Registers the Kafka consumer and producer and lets <paramref name="configure"/> customize them.</summary>
         public IServiceCollection AddMinimalKafka(Action<IMinimalKafkaBuilder>? configure = null)
         {
-            services.AddOptions<KafkaOptions>();
+            services.AddOptions<KafkaOptions>()
+                .BindConfiguration(KafkaOptions.SectionName);
+
             services.AddOptions<SerializationOptions>();
             services.AddOptions<TopicNamingOptions>();
 

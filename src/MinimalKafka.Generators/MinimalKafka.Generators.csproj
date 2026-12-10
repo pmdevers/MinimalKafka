@@ -15,6 +15,7 @@
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
     <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
     <EmbeddedResource Include="Templates\AggregateProjector.cs.template" LogicalName="MinimalKafka.Generators.Templates.AggregateProjector" WithCulture="false" />
+    <EmbeddedResource Include="Templates\AggregateProjectorApply.cs.template" LogicalName="MinimalKafka.Generators.Templates.AggregateProjectorApply" WithCulture="false" />
     <EmbeddedResource Include="Templates\AggregateProjectorCase.cs.template" LogicalName="MinimalKafka.Generators.Templates.AggregateProjectorCase" WithCulture="false" />
   </ItemGroup>
 

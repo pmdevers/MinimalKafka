@@ -17,20 +17,20 @@ public class AggregateWireContractTests
         var payload = new byte[] { 1, 2, 3 };
         var serializer = Substitute.For<IKafkaSerializer>();
         serializer.Format.Returns(format);
-        serializer.DeserializeAsync(payload, typeof(UserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<object?>(new UserCreated("u-1", "pat")));
+        serializer.DeserializeAsync(payload, typeof(TestUserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<object?>(new TestUserCreated("u-1", "pat")));
         var serializers = Substitute.For<IKafkaSerializerRegistry>();
         serializers.Get(format).Returns(serializer);
-        var store = Substitute.For<IAggregateStore<string, User>>();
+        var store = Substitute.For<IAggregateStore<string, TestUser>>();
         var producer = Substitute.For<IKafkaProducer>();
         var context = CreateContext(producer, payload, format, serializers);
-        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));
         var processor = CreateProcessor(store);
 
         await processor.ProcessAsync(context, "u-1", CancellationToken.None);
 
-        await serializer.Received(1).DeserializeAsync(payload, typeof(UserCreated), "events", context.Headers, CancellationToken.None);
-        await store.Received(1).SaveAsync("u-1", new User("u-1", "pat"), 1, CancellationToken.None);
+        await serializer.Received(1).DeserializeAsync(payload, typeof(TestUserCreated), "events", context.Headers, CancellationToken.None);
+        await store.Received(1).SaveAsync("u-1", new TestUser("u-1", "pat"), 1, CancellationToken.None);
     }
 
     [Theory]
@@ -45,7 +45,7 @@ public class AggregateWireContractTests
         {
             context.Headers.Set(AggregateHeaders.EventTypeHeaderName, header);
         }
-        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, TestUser>>());
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => processor.ProcessAsync(context, "u-1", CancellationToken.None));
@@ -58,28 +58,28 @@ public class AggregateWireContractTests
     {
         var payload = new byte[] { 1 };
         var serializer = Substitute.For<IKafkaSerializer>();
-        serializer.DeserializeAsync(payload, typeof(UserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
+        serializer.DeserializeAsync(payload, typeof(TestUserCreated), "events", Arg.Any<KafkaHeaders>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<object?>(null));
         var serializers = Substitute.For<IKafkaSerializerRegistry>();
         serializers.Get(MessageFormats.Json).Returns(serializer);
         var context = CreateContext(Substitute.For<IKafkaProducer>(), payload, MessageFormats.Json, serializers);
-        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
-        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, TestUser>>());
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => processor.ProcessAsync(context, "u-1", CancellationToken.None));
 
-        Assert.Contains(typeof(UserCreated).FullName!, exception.Message);
+        Assert.Contains(typeof(TestUserCreated).FullName!, exception.Message);
     }
 
     [Fact]
     public async Task ProcessAsync_DoesNotDeserializeAnAlreadyAppliedOffset()
     {
-        var store = Substitute.For<IAggregateStore<string, User>>();
-        store.GetAsync("u-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<User>?>(new Aggregate<User>(new User("u-1", "pat"), 1)));
+        var store = Substitute.For<IAggregateStore<string, TestUser>>();
+        store.GetAsync("u-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<TestUser>?>(new Aggregate<TestUser>(new TestUser("u-1", "pat"), 1)));
         var serializers = Substitute.For<IKafkaSerializerRegistry>();
         var context = CreateContext(Substitute.For<IKafkaProducer>(), [], MessageFormats.Json, serializers);
-        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));
 
         await CreateProcessor(store).ProcessAsync(context, "u-1", CancellationToken.None);
 
@@ -93,7 +93,7 @@ public class AggregateWireContractTests
         var serializers = Substitute.For<IKafkaSerializerRegistry>();
         var context = CreateContext(producer, [], MessageFormats.Json, serializers);
         context.Headers.Set(AggregateHeaders.EventTypeHeaderName, "Unknown");
-        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, User>>());
+        var processor = CreateProcessor(Substitute.For<IAggregateStore<string, TestUser>>());
 
         await processor.ProcessAsync(context, "u-1", CancellationToken.None);
 
@@ -103,8 +103,8 @@ public class AggregateWireContractTests
             null, null, CancellationToken.None);
     }
 
-    private static AggregateProcessor<string, User> CreateProcessor(IAggregateStore<string, User> store) =>
-        new(store, new UserProjector(), new AggregateProcessorOptions { StateTopic = "users", ErrorTopic = "errors" });
+    private static AggregateProcessor<string, TestUser> CreateProcessor(IAggregateStore<string, TestUser> store) =>
+        new(store, new TestUserProjector(), new AggregateProcessorOptions { StateTopic = "users", ErrorTopic = "errors" });
 
     private static KafkaContext CreateContext(IKafkaProducer producer, byte[] payload, string format, IKafkaSerializerRegistry? serializers = null) =>
         new(new ConsumeResult<byte[], byte[]>

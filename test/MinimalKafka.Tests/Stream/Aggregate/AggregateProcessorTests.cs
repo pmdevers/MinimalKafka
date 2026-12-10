@@ -13,12 +13,12 @@ public class AggregateProcessorTests
     [Fact]
     public async Task ProcessAsync_ShouldDeserializePayloadUsingEventTypeHeader()
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new UserCreated("u-current", "current"));
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new TestUserCreated("u-current", "current"));
         var producer = new CapturingProducer();
         var store = new CapturingStore();
-        var processor = new AggregateProcessor<string, User>(
+        var processor = new AggregateProcessor<string, TestUser>(
             store,
-            new UserProjector(),
+            new TestUserProjector(),
             new AggregateProcessorOptions { StateTopic = "users", ErrorTopic = "errors" });
         var serializers = new MessageSerializerRegistry(
             [new JsonMessageSerializer(Options.Create(new SerializationOptions()))],
@@ -42,23 +42,23 @@ public class AggregateProcessorTests
         {
             Format = MessageFormats.Json
         };
-        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(UserCreated));
+        context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));
 
         await processor.ProcessAsync(context, "u-current", CancellationToken.None);
 
-        Assert.Equal(new User("u-current", "current"), store.SavedState);
+        Assert.Equal(new TestUser("u-current", "current"), store.SavedState);
         Assert.Equal(store.SavedState, producer.ProducedValue);
         Assert.Equal("users", producer.ProducedTopic);
     }
 
-    private sealed class CapturingStore : IAggregateStore<string, User>
+    private sealed class CapturingStore : IAggregateStore<string, TestUser>
     {
-        public User? SavedState { get; private set; }
+        public TestUser? SavedState { get; private set; }
 
-        public Task<Aggregate<User>?> GetAsync(string key, CancellationToken cancellationToken) =>
-            Task.FromResult<Aggregate<User>?>(null);
+        public Task<Aggregate<TestUser>?> GetAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult<Aggregate<TestUser>?>(null);
 
-        public Task SaveAsync(string key, User state, long offset, CancellationToken cancellationToken)
+        public Task SaveAsync(string key, TestUser state, long offset, CancellationToken cancellationToken)
         {
             SavedState = state;
             return Task.CompletedTask;

@@ -32,7 +32,9 @@ public sealed class ClaimCheckConsumerMiddleware(
             ?? throw new InvalidOperationException(
                 $"Claim '{claimId}' for topic '{context.Topic}' was not found in the claim check store.");
 
-        logger.LogDebug("Resolved claim {ClaimId} ({Size} bytes) for {Topic}.", claimId, payload.Length, context.Topic);
+        if (logger.IsEnabled(LogLevel.Debug))
+            logger.LogDebug("Resolved claim {ClaimId} ({Size} bytes) for {Topic}.", claimId, payload.Length, context.Topic);
+
         context.Value = payload;
 
         await next(context).ConfigureAwait(false);

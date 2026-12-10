@@ -70,6 +70,49 @@ await app.RunAsync();
 ```
 
 
+### Aggregate projectors
+
+Declare the key and state types on the projector so the generator can create its typed mapping:
+
+```csharp
+[AggregateProjector<string, User>]
+public partial class UserProjector
+{
+    public static ApplyResults<User> Apply(string key, User? current, UserCreated @event) =>
+        ApplyResults<User>.Ok(new User { UserId = @event.UserId, Name = @event.Name });
+}
+```
+
+Register an `IAggregateStore<string, User>` in dependency injection, then map the projector. The projector does not need to be registered:
+
+```csharp
+builder.Services.AddSingleton<IAggregateStore<string, User>, UserStore>();
+
+app.MapProjector<UserProjector>(config =>
+{
+    config.EventsTopic = "user-events";
+    config.StateTopic = "users";
+    config.ErrorTopic = "users-errors";
+});
+```
+
+All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)` and a generated `ProcessAsync(context, key, options, cancellationToken)` method that delegates to `AggregateProcessor<TKey, TState>` using the context's services. The mapping creates the projector and calls this method for each message.
+
+An `Apply` handler may take the key as its first parameter, as in `Apply(string key, User? current, UserCreated @event)`. Two-parameter handlers remain supported. The state-only `IAggregateProjector<TState>` and `[AggregateProjector<TState>]` APIs have been removed; specify both key and state types when migrating.
+
+Projectors can use constructor-injected services in instance `Apply` methods. Register their dependencies with appropriate lifetimes. A new projector is created and disposed per message using the message's service scope, even if the projector type is registered in dependency injection.
+
+```csharp
+builder.Services.AddScoped<IUserPolicy, UserPolicy>();
+
+[AggregateProjector<string, User>]
+public partial class UserProjector(IUserPolicy policy)
+{
+    public ApplyResults<User> Apply(User? current, UserCreated @event) =>
+        policy.CreateUser(current, @event);
+}
+```
+
 ### Kafka Stream Processing
 
 Often we want to join 2 topics and produce the outcome of this into a new topic

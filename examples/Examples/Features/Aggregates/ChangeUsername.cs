@@ -1,5 +1,3 @@
-using Examples.Domain;
-using Examples.Features.Streams;
 using Microsoft.AspNetCore.Mvc;
 using MinimalKafka.Producing;
 using System.ComponentModel.DataAnnotations;
@@ -18,7 +16,7 @@ public static class ChangeUsername
         [FromBody] ChangeUsernameRequest request
         )
     {
-        await producer.ProduceAsync(StreamTopics.UserEvents, userId, new UserNameChanged(request.NewUsername));
+        await producer.ProduceAsync(UserProjector.EventsTopic, userId, new UserNameChanged(request.NewUsername));
         return Results.Accepted();
     }
 }

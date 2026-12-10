@@ -24,7 +24,7 @@ public class AggregateExtensionsTests
         IApplicationBuilder app = new ApplicationBuilder(provider);
 
         var exception = Assert.ThrowsAny<ArgumentException>(() =>
-            app.MapProjector<string, int>(options =>
+            app.MapProjector<CounterProjector>(options =>
             {
                 options.EventsTopic = eventsTopic!;
                 options.StateTopic = stateTopic!;
@@ -41,7 +41,7 @@ public class AggregateExtensionsTests
         using var provider = CreateProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
 
-        var builder = app.MapProjector<string, int>(options =>
+        var builder = app.MapProjector<CounterProjector>(options =>
         {
             options.EventsTopic = "custom-events";
             options.StateTopic = "custom-users";

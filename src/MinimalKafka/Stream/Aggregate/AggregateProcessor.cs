@@ -15,7 +15,7 @@
 /// <param name="options">Supplies processing options, including topics and missing-state behavior.</param>
 public sealed class AggregateProcessor<TKey, TState>(
     IAggregateStore<TKey, TState> store,
-    IAggregateProjector<TState> projector,
+    IAggregateProjector<TKey, TState> projector,
     AggregateProcessorOptions options)
     where TKey : notnull
 {
@@ -52,8 +52,7 @@ public sealed class AggregateProcessor<TKey, TState>(
         }
         else
         {
-            result = await projector.ApplyAsync(context, current, cancellationToken)
-                .ConfigureAwait(false);
+            result = await projector.ApplyAsync(context, key, current, cancellationToken).ConfigureAwait(false);
         }
 
         if (!result.Success || result.State is null)

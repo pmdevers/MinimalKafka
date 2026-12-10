@@ -26,17 +26,26 @@ public static class AggregateExtensions
 
     extension(IApplicationBuilder builder)
     {
-        /// <summary>
-        /// Maps a topic to the aggregate processor for the specified key and state. Event payloads use the topic's
-        /// configured serializer and carry their runtime type name in <see cref="AggregateHeaders.EventTypeHeaderName"/>.
-        /// </summary>
-        /// <typeparam name="TKey">The type of the message key.</typeparam>
-        /// <typeparam name="TState">The type of the aggregate state.</typeparam>
+        /// <summary>Maps a generated keyed projector to its configured event topic.</summary>
+        /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
         /// <param name="config">Configures the required event, state, and error topics.</param>
-        /// <returns>A <see cref="TopicBuilder"/> configured to process messages from the specified topic.</returns>
-        public TopicBuilder MapProjector<TKey, TState>(Action<AggregateProcessorOptions>? config = default)
+        /// <returns>A topic builder for the projector's event topic.</returns>
+        public TopicBuilder MapProjector<TProjector>(Action<AggregateProcessorOptions>? config = default)
+            where TProjector : IAggregateProjectorMapping
+        {
+            return TProjector.MapProjector(builder, config);
+        }
+
+        /// <summary>Maps a projector with explicitly specified key and state types.</summary>
+        /// <typeparam name="TKey">The Kafka message and aggregate store key type.</typeparam>
+        /// <typeparam name="TState">The aggregate state type.</typeparam>
+        /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
+        /// <param name="config">Configures the required event, state, and error topics.</param>
+        /// <returns>A topic builder for the projector's event topic.</returns>
+        public TopicBuilder MapProjector<TKey, TState, TProjector>(Action<AggregateProcessorOptions>? config = default)
             where TKey : notnull
             where TState : notnull
+            where TProjector : class, IAggregateProjector<TKey, TState>
         {
             var options = new AggregateProcessorOptions();
             config?.Invoke(options);
@@ -44,10 +53,24 @@ public static class AggregateExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(options.StateTopic);
             ArgumentException.ThrowIfNullOrWhiteSpace(options.ErrorTopic);
 
-            return builder.MapTopic(options.EventsTopic, (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
+            return builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
             {
-                var processor = ActivatorUtilities.CreateInstance<AggregateProcessor<TKey, TState>>(context.RequestServices, options);
-                return processor.ProcessAsync(context, key, cancellationToken);
+                var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
+                try
+                {
+                    await projector.ProcessAsync(context, key, options, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (projector is IAsyncDisposable asyncDisposable)
+                    {
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                    }
+                    else if (projector is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                }
             });
         }
     }
