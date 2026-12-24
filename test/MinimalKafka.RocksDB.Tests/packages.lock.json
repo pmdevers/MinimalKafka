@@ -33,6 +33,16 @@
           "Castle.Core": "5.1.1"
         }
       },
+      "System.Text.Json": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "kG6MwRvVAzYZyiGYddvC9vqL5FXJva0nGCW69oAsCmWh3zxipvz2QC78o+Z42wH8lSCI4E7vP4Hk9TvhcLmCwA==",
+        "dependencies": {
+          "System.IO.Pipelines": "11.0.1",
+          "System.Text.Encodings.Web": "11.0.1"
+        }
+      },
       "xunit": {
         "type": "Direct",
         "requested": "[2.9.3, )",
@@ -494,7 +504,8 @@
         "type": "Project",
         "dependencies": {
           "MinimalKafka": "[1.0.0, )",
-          "RocksDB": "[11.12.0.7641, )"
+          "RocksDB": "[11.12.0.7641, )",
+          "System.Text.Json": "[11.0.1, )"
         }
       },
       "Confluent.Kafka": {
@@ -607,16 +618,6 @@
         "contentHash": "gwQtBHVY/WgqWgAYSe4JspXR+f1FvMbVIW4ixsJpGV/Kj8Nun3zp1ajIdvCWfmac8ektJGVLiJ/OR8JU9nZnMg==",
         "dependencies": {
           "System.Interactive.Async": "7.0.1"
-        }
-      },
-      "System.Text.Json": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "kG6MwRvVAzYZyiGYddvC9vqL5FXJva0nGCW69oAsCmWh3zxipvz2QC78o+Z42wH8lSCI4E7vP4Hk9TvhcLmCwA==",
-        "dependencies": {
-          "System.IO.Pipelines": "11.0.1",
-          "System.Text.Encodings.Web": "11.0.1"
         }
       }
     }

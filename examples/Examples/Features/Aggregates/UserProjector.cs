@@ -1,4 +1,5 @@
-﻿using Examples.Domain;
+using Examples.Domain;
+using MinimalKafka;
 using MinimalKafka.Stream.Aggregate;
 
 namespace Examples.Features.Aggregates;
@@ -10,7 +11,7 @@ public partial class UserProjector
     public const string StateTopic = "users";
     public const string ErrorTopic = "user-errors";
 
-    public static ApplyResults<User> Apply(string key, User? current, UserCreated @event)
+    public static ApplyResults<User> Apply(KafkaContext context, string key, User? current, UserCreated @event)
     {
         if (current is null)
         {
@@ -22,7 +23,7 @@ public partial class UserProjector
         }
         else
         {
-            return ApplyResults<User>.Fail("User already exists.");
+            return ApplyResults<User>.Fail($"User already exists. {context.Offset}");
         }
     }
 
