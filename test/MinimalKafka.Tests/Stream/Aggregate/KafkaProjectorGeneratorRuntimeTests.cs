@@ -107,6 +107,22 @@ public class KafkaProjectorGeneratorRuntimeTests
         result.State.Should().Be(7);
     }
 
+    [Fact]
+    public async Task GeneratedApply_ShouldPassKafkaContextToHandlers()
+    {
+        CounterProjector projector = new();
+
+        var contextResult = await projector.ApplyAsync(
+            CreateContext(nameof(ContextIncrement), JsonSerializer.SerializeToUtf8Bytes(new ContextIncrement(2))),
+            Guid.Empty, 3, CancellationToken.None);
+        var keyedContextResult = await projector.ApplyAsync(
+            CreateContext(nameof(KeyedContextIncrement), JsonSerializer.SerializeToUtf8Bytes(new KeyedContextIncrement(2))),
+            Guid.Empty, 3, CancellationToken.None);
+
+        contextResult.State.Should().Be(15);
+        keyedContextResult.State.Should().Be(25);
+    }
+
     [Theory]
     [InlineData(2, true, 5, null)]
     [InlineData(-1, false, 0, "Negative increment")]
@@ -162,7 +178,16 @@ public partial class CounterProjector
     public static ApplyResults<int> Apply(int current, Increment value) => ApplyResults<int>.Ok(current + value.Amount);
 
     public static ApplyResults<int> Apply(int current, SetValue<int> value) => ApplyResults<int>.Ok(value.Value);
+
+    public static ApplyResults<int> Apply(int current, ContextIncrement value, KafkaContext context) =>
+        ApplyResults<int>.Ok(current + value.Amount + (context.Topic == "events" ? 10 : 0));
+
+    public static ApplyResults<int> Apply(KafkaContext context, Guid key, int current, KeyedContextIncrement value) =>
+        ApplyResults<int>.Ok(current + value.Amount + (context.Topic == "events" && key == Guid.Empty ? 20 : 0));
 }
+
+public sealed record ContextIncrement(int Amount);
+public sealed record KeyedContextIncrement(int Amount);
 
 public sealed record TestUser(string UserId, string Name);
 public sealed record TestUserCreated(string UserId, string Name);

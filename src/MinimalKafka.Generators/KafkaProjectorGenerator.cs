@@ -30,7 +30,7 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor _noValidHandlers = new(
         id: "MKP002",
         title: "No valid Apply handlers found",
-        messageFormat: "Type '{0}' is marked with KafkaProjector but does not contain any valid Apply handlers with signature 'ApplyResults<TState> Apply(TState current, TEvent @event)' or 'ApplyResults<TState> Apply(TKey key, TState current, TEvent @event)'",
+        messageFormat: "Type '{0}' is marked with KafkaProjector but does not contain any valid Apply handlers with signature 'ApplyResults<TState> Apply(TState current, TEvent @event)' or 'ApplyResults<TState> Apply(TKey key, TState current, TEvent @event)', optionally including one KafkaContext parameter",
         category: "MinimalKafka.Generators",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -175,12 +175,20 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         var handlers = type.GetMembers()
             .OfType<IMethodSymbol>()
             .Where(static method => method is { Name: "Apply", MethodKind: MethodKind.Ordinary, IsGenericMethod: false })
-            .Where(static method => (method.Parameters.Length == 2 || method.Parameters.Length == 3) && method.Parameters.All(static parameter => parameter.RefKind == RefKind.None))
+            .Where(static method => method.Parameters.All(static parameter => parameter.RefKind == RefKind.None))
             .Where(static method => !method.ReturnsVoid && !method.ReturnsByRef && !method.ReturnsByRefReadonly)
-            .Where(static method => IsApplyResultsOf(method.ReturnType, method.Parameters[method.Parameters.Length - 2].Type))
+            .Where(static method =>
+            {
+                var parameters = GetApplyParameters(method);
+                return parameters.Length is 2 or 3 && IsApplyResultsOf(method.ReturnType, parameters[parameters.Length - 2].Type);
+            })
             .ToImmutableArray();
 
-        if (handlers.Any(method => method.Parameters.Length == 3 && !SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, keyType)))
+        if (handlers.Any(method =>
+        {
+            var parameters = GetApplyParameters(method);
+            return parameters.Length == 3 && !SymbolEqualityComparer.Default.Equals(parameters[0].Type, keyType);
+        }))
         {
             context.ReportDiagnostic(Diagnostic.Create(_invalidHandlerKey, location, type.Name));
             return;
@@ -192,14 +200,14 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
             return;
         }
 
-        if (handlers.Any(method => !SymbolEqualityComparer.Default.Equals(method.Parameters[method.Parameters.Length - 2].Type, stateType)))
+        if (handlers.Any(method => !SymbolEqualityComparer.Default.Equals(GetApplyParameters(method)[GetApplyParameters(method).Length - 2].Type, stateType)))
         {
             context.ReportDiagnostic(Diagnostic.Create(_inconsistentStateType, location, type.Name, stateType.ToDisplayString()));
             return;
         }
 
         var duplicateEventType = handlers
-            .GroupBy(method => method.Parameters[method.Parameters.Length - 1].Type.MetadataName, StringComparer.Ordinal)
+            .GroupBy(method => GetApplyParameters(method)[GetApplyParameters(method).Length - 1].Type.MetadataName, StringComparer.Ordinal)
             .Where(group => group.Count() > 1)
             .Select(group => group.Key)
             .FirstOrDefault();
@@ -222,13 +230,39 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
         string RenderApply()
         {
             var caseLines = handlers
-                .OrderBy(static method => method.Parameters[method.Parameters.Length - 1].Type.MetadataName, StringComparer.Ordinal)
+                .OrderBy(static method =>
+                {
+                    var parameters = GetApplyParameters(method);
+                    return parameters[parameters.Length - 1].Type.MetadataName;
+                }, StringComparer.Ordinal)
                 .Select(method =>
                 {
-                    var eventType = method.Parameters[method.Parameters.Length - 1].Type;
-                    var requiresKey = method.Parameters.Length == 3;
-                    var keyArgument = requiresKey ? "key, " : string.Empty;
-                    var expression = $"Apply({keyArgument}{BuildCurrentArgument(method.Parameters[method.Parameters.Length - 2])}, await context.Deserialize<{eventType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>(cancellationToken).ConfigureAwait(false))";
+                    var applyParameters = GetApplyParameters(method);
+                    var eventType = applyParameters[applyParameters.Length - 1].Type;
+                    var requiresKey = applyParameters.Length == 3;
+                    var currentParameterIndex = applyParameters.Length - 2;
+                    var handlerParameterIndex = 0;
+                    var arguments = method.Parameters.Select(parameter =>
+                    {
+                        if (IsKafkaContext(parameter.Type))
+                        {
+                            return "context";
+                        }
+
+                        var parameterIndex = handlerParameterIndex++;
+                        if (requiresKey && parameterIndex == 0)
+                        {
+                            return "key";
+                        }
+
+                        if (parameterIndex == currentParameterIndex)
+                        {
+                            return BuildCurrentArgument(parameter);
+                        }
+
+                        return $"await context.Deserialize<{eventType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>(cancellationToken).ConfigureAwait(false)";
+                    });
+                    var expression = $"Apply({string.Join(", ", arguments)})";
                     return RenderTemplate(_caseTemplate, new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         ["EventName"] = SymbolDisplay.FormatLiteral(eventType.MetadataName, quote: true),
@@ -277,6 +311,24 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
                 ? value
                 : throw new InvalidOperationException($"Unknown generator template placeholder '{match.Value}'."),
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+
+    private static ImmutableArray<IParameterSymbol> GetApplyParameters(IMethodSymbol method)
+    {
+        if (method.Parameters.Count(static parameter => IsKafkaContext(parameter.Type)) > 1)
+        {
+            return [];
+        }
+
+        var parameters = method.Parameters
+            .Where(static parameter => !IsKafkaContext(parameter.Type))
+            .ToImmutableArray();
+        return parameters.Length is 2 or 3 ? parameters : [];
+    }
+
+    private static bool IsKafkaContext(ITypeSymbol type)
+    {
+        return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::MinimalKafka.KafkaContext";
     }
 
     private static bool IsApplyResultsOf(ITypeSymbol returnType, ITypeSymbol stateType)
