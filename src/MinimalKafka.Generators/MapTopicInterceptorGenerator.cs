@@ -44,7 +44,7 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
         var arguments = invocation.ArgumentList.Arguments;
-        if (arguments.Any(static a => a.NameColon is not null || !a.RefKindKeyword.IsKind(SyntaxKind.None)))
+        if (arguments.Any(static a => !a.RefKindKeyword.IsKind(SyntaxKind.None)))
         {
             return null;
         }
@@ -55,7 +55,36 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
             return null;
         }
 
-        var handlerExpression = arguments[1].Expression;
+        var handlerArgument = arguments.FirstOrDefault(static a => a.NameColon?.Name.Identifier.ValueText == "handler")
+            ?? (arguments[1].NameColon is null ? arguments[1] : null);
+        if (handlerArgument is null)
+        {
+            return null;
+        }
+
+        var handlerExpression = handlerArgument.Expression;
+        while (handlerExpression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            handlerExpression = parenthesized.Expression;
+        }
+
+        ITypeSymbol? delegateType = null;
+        if (handlerExpression is CastExpressionSyntax cast)
+        {
+            delegateType = model.GetTypeInfo(cast.Type, ct).Type;
+            if (delegateType is not INamedTypeSymbol { TypeKind: TypeKind.Delegate }
+                || !IsUsableType(model.Compilation, delegateType))
+            {
+                return null;
+            }
+
+            handlerExpression = cast.Expression;
+            while (handlerExpression is ParenthesizedExpressionSyntax parenthesized)
+            {
+                handlerExpression = parenthesized.Expression;
+            }
+        }
+
         if (handlerExpression is not (AnonymousFunctionExpressionSyntax or IdentifierNameSyntax or MemberAccessExpressionSyntax))
         {
             return null;
@@ -68,7 +97,17 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
             return null;
         }
 
-        var body = BuildBody(model.Compilation, handler);
+        if (delegateType is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
+            && (!SymbolEqualityComparer.Default.Equals(invoke.ReturnType, handler.ReturnType)
+                || invoke.Parameters.Length != handler.Parameters.Length
+                || invoke.Parameters.Where((p, i) =>
+                    p.RefKind != handler.Parameters[i].RefKind
+                    || !SymbolEqualityComparer.Default.Equals(p.Type, handler.Parameters[i].Type)).Any()))
+        {
+            return null;
+        }
+
+        var body = BuildBody(model.Compilation, handler, delegateType);
         if (body is null)
         {
             return null;
@@ -98,7 +137,7 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
         return false;
     }
 
-    private static string? BuildBody(Compilation compilation, IMethodSymbol handler)
+    private static string? BuildBody(Compilation compilation, IMethodSymbol handler, ITypeSymbol? delegateType)
     {
         if (handler.IsGenericMethod || handler.IsExtensionMethod || handler.Parameters.Length > 16)
         {
@@ -206,13 +245,13 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
             names.Add("a" + index);
         }
 
-        var delegateType = BuildDelegateType(parameters, returnsVoid);
+        var delegateTypeName = delegateType?.ToDisplayString(_typeFormat) ?? "global::" + BuildDelegateType(parameters, returnsVoid);
         var call = $"handler({string.Join(", ", names)})";
         var invoke = returnsVoid
             ? $"    {call};"
             : $"    await {call}.ConfigureAwait(false);";
 
-        return $"var handler = (global::{delegateType})d;\n"
+        return $"var handler = ({delegateTypeName})d;\n"
             + "return builder.MapConsumer(topic, async context =>\n{\n"
             + code
             + invoke

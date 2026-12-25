@@ -36,6 +36,7 @@ public class MapTopicInterceptorTests
             probe.Result = $"{key}|{value}|{count}|{missing}|{token.CanBeCanceled}";
         });
 
+        AssertIntercepted(app, "typed");
         var probe = app.Services.GetRequiredService<Probe>();
         await Invoke(app, "typed", probe);
 
@@ -52,13 +53,98 @@ public class MapTopicInterceptorTests
 
         app.MapTopic("void", HandleVoid);
 
+        AssertIntercepted(app, "void");
         var probe = app.Services.GetRequiredService<Probe>();
         await Invoke(app, "void", probe);
 
         Assert.Equal("k:v", probe.Result);
     }
 
+    [Fact]
+    public async Task MapTopic_WithNamedArgumentsAndCastLambda_ShouldBeIntercepted()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        await using var app = builder.Build();
+
+        app.MapTopic(handler: (Action<string, string, Probe>)((key, value, probe) =>
+            probe.Result = $"{key}:{value}"), topic: "cast");
+
+        AssertIntercepted(app, "cast");
+        var probe = app.Services.GetRequiredService<Probe>();
+        await Invoke(app, "cast", probe);
+        Assert.Equal("k:v", probe.Result);
+    }
+
+    [Fact]
+    public async Task MapTopic_WithCustomDelegateCast_ShouldBeIntercepted()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        await using var app = builder.Build();
+
+        app.MapTopic("custom", (CustomHandler)HandleVoid);
+
+        AssertIntercepted(app, "custom");
+        var probe = app.Services.GetRequiredService<Probe>();
+        await Invoke(app, "custom", probe);
+        Assert.Equal("k:v", probe.Result);
+    }
+
+    [Fact]
+    public async Task MapTopic_WithNamedMethodGroupAndParenthesizedLambda_ShouldBeIntercepted()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        await using var app = builder.Build();
+
+        app.MapTopic(handler: HandleVoid, topic: "named");
+        app.MapTopic("parenthesized", ((string key, string value, Probe probe) =>
+        {
+            probe.Result = $"{key}:{value}";
+        }));
+
+        var probe = app.Services.GetRequiredService<Probe>();
+        foreach (var topic in new[] { "named", "parenthesized" })
+        {
+            AssertIntercepted(app, topic);
+            await Invoke(app, topic, probe);
+            Assert.Equal("k:v", probe.Result);
+        }
+    }
+
+    [Fact]
+    public async Task MapTopic_WithVariantDelegateCast_ShouldUseRuntimeAdapter()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        builder.Services.AddSingleton<object>("service");
+        await using var app = builder.Build();
+
+        app.MapTopic("variant", (Action<string, Probe>)HandleVariant);
+
+        var handler = app.Services.GetRequiredService<TopicRegistry>().Topics["variant"].Handler;
+        Assert.Contains("MinimalKafka.Runtime.HandlerAdapter", handler.Method.DeclaringType!.FullName);
+        var probe = app.Services.GetRequiredService<Probe>();
+        await Invoke(app, "variant", probe);
+        Assert.Equal("service", probe.Result);
+    }
+
+    private static void AssertIntercepted(WebApplication app, string topic)
+    {
+        var handler = app.Services.GetRequiredService<TopicRegistry>().Topics[topic].Handler;
+        Assert.Contains("MinimalKafka.Generated.MapTopicInterceptors", handler.Method.DeclaringType!.FullName);
+    }
+
+    internal delegate void CustomHandler(string key, string value, Probe probe);
+
     private static void HandleVoid(string key, string value, Probe probe) => probe.Result = $"{key}:{value}";
+
+    private static void HandleVariant(object service, Probe probe) => probe.Result = service.ToString();
 
     private static async Task Invoke(WebApplication app, string topic, Probe probe)
     {

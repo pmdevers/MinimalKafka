@@ -230,6 +230,14 @@ dotnet_naming_style.begins_with_i.required_suffix =
 dotnet_naming_style.begins_with_i.word_separator = 
 dotnet_naming_style.begins_with_i.capitalization = pascal_case
 
+# Exclude constants from field naming rules.
+dotnet_naming_rule.constants_excluded.severity = none
+dotnet_naming_rule.constants_excluded.symbols = constants
+dotnet_naming_rule.constants_excluded.style = instance_field_style
+dotnet_naming_symbols.constants.applicable_kinds = field
+dotnet_naming_symbols.constants.applicable_accessibilities = *
+dotnet_naming_symbols.constants.required_modifiers = const
+
 # Require private fields to begin with an underscore (_).
 dotnet_naming_rule.instance_fields_should_be_camel_case.severity = warning
 dotnet_naming_rule.instance_fields_should_be_camel_case.symbols = instance_fields

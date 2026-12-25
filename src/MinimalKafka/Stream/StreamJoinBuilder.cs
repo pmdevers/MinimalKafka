@@ -76,7 +76,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 
         private void Register(Func<StreamContext, TKey, (TValue? Item1, TOtherValue? Item2), Task> processor)
         {
-            _registry.Add(_leftTopicName, (Func<KafkaContext, Task>)(async context =>
+            _registry.Add(_leftTopicName, (ConsumerDelegate)(async context =>
             {
                 await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
                 await InvokeProcessorAsync(
@@ -87,7 +87,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                     processor).ConfigureAwait(false);
             }));
 
-            _registry.Add(_rightTopicName, (Func<KafkaContext, Task>)(async context =>
+            _registry.Add(_rightTopicName, (ConsumerDelegate)(async context =>
             {
                 await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
                 await InvokeProcessorAsync(
@@ -222,7 +222,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 
         private void Register(bool passKey, Func<StreamContext, TKey, (TValue? Item1, TOtherValue? Item2), Task> processor)
         {
-            _registry.Add(_leftTopicName, (Func<KafkaContext, Task>)(async context =>
+            _registry.Add(_leftTopicName, (ConsumerDelegate)(async context =>
             {
                 await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
                 await InvokeProcessorAsync(
@@ -234,7 +234,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                     processor).ConfigureAwait(false);
             }));
 
-            _registry.Add(_rightTopicName, (Func<KafkaContext, Task>)(async context =>
+            _registry.Add(_rightTopicName, (ConsumerDelegate)(async context =>
             {
                 await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
                 await InvokeProcessorAsync(

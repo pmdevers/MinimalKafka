@@ -56,6 +56,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MinimalKafka.Dashboard", "s
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MinimalKafka.Generators", "src\MinimalKafka.Generators\MinimalKafka.Generators.csproj", "{23DD38F3-C3F0-4B2E-B502-DA41EE3D6173}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NativeAot", "examples\NativeAot\NativeAot.csproj", "{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -162,6 +164,18 @@ Global
 		{23DD38F3-C3F0-4B2E-B502-DA41EE3D6173}.Release|x64.Build.0 = Release|Any CPU
 		{23DD38F3-C3F0-4B2E-B502-DA41EE3D6173}.Release|x86.ActiveCfg = Release|Any CPU
 		{23DD38F3-C3F0-4B2E-B502-DA41EE3D6173}.Release|x86.Build.0 = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|x64.Build.0 = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Debug|x86.Build.0 = Debug|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|x64.ActiveCfg = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|x64.Build.0 = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|x86.ActiveCfg = Release|Any CPU
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -175,6 +189,7 @@ Global
 		{AFF59BB3-8ECD-AC56-2421-5251AD2F50E1} = {1C8F1D9A-608B-4F46-8A59-3CF48AA4AF9D}
 		{17E902F6-1338-4F05-BB38-4820CAA22911} = {A09FD86F-4832-467D-96BD-74DDD5066B2E}
 		{23DD38F3-C3F0-4B2E-B502-DA41EE3D6173} = {A09FD86F-4832-467D-96BD-74DDD5066B2E}
+		{4FCBBD1D-09E9-4BDE-AA81-43E62A518818} = {FF927BA2-E4C3-4D02-ACD4-251E68C149E4}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {E3EFB6EF-B785-4560-A9DB-E5BB7DADBFF4}
