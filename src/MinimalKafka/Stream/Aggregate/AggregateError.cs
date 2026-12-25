@@ -1,4 +1,4 @@
-﻿namespace MinimalKafka.Stream.Aggregate;
+namespace MinimalKafka.Stream.Aggregate;
 
 /// <summary>
 /// Represents an error produced while processing an event in an aggregate stream.
@@ -8,6 +8,11 @@
 /// <param name="EventName">Specifies the name of the event that caused the error.</param>
 /// <param name="ErrorMessage">Describes the error that occurred.</param>
 /// <param name="Offset">Indicates the stream offset at which the error occurred.</param>
-/// <param name="Timestamp">Specifies when the error occurred.</param>
-public sealed record AggregateError(string Key, string EventName, string ErrorMessage, long Offset, DateTime Timestamp);
+/// <param name="Timestamp">Specifies when the error occurred, in UTC.</param>
+/// <param name="Partition">The partition of the event that caused the error. Offsets are only unique within a partition.</param>
+public sealed record AggregateError(string Key, string EventName, string ErrorMessage, long Offset, DateTime Timestamp, int Partition = 0)
+{
+    /// <summary>The error message published when no state exists and <see cref="AggregateProcessorOptions.CreateMissingState"/> is disabled.</summary>
+    public const string MissingStateMessage = "Missing State";
+}
 

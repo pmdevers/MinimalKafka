@@ -1,4 +1,4 @@
-﻿namespace MinimalKafka.Stream.Aggregate;
+namespace MinimalKafka.Stream.Aggregate;
 
 /// <summary>
 /// Provides operations to load and persist aggregate state by key.
@@ -24,8 +24,11 @@ public interface IAggregateStore<TKey, TState>
     /// <param name="key">The key that identifies the state entry to save.</param>
     /// <param name="state">The state value to save.</param>
     /// <param name="offset">The offset associated with the saved state.</param>
+    /// <param name="partition">The partition the offset belongs to.</param>
+    /// <param name="expectedOffset">The offset of the state that was loaded before applying the event, or <see langword="null"/> when no state existed.</param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
+    /// <exception cref="AggregateConcurrencyException">Thrown when the stored offset no longer matches <paramref name="expectedOffset"/>.</exception>
     /// <returns>A task that represents the asynchronous save operation.</returns>
-    Task SaveAsync(TKey key, TState state, long offset, CancellationToken cancellationToken);
+    Task SaveAsync(TKey key, TState state, long offset, int partition, long? expectedOffset, CancellationToken cancellationToken);
 
 }

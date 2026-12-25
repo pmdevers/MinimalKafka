@@ -58,7 +58,7 @@ public class AggregateProcessorTests
         public Task<Aggregate<TestUser>?> GetAsync(string key, CancellationToken cancellationToken) =>
             Task.FromResult<Aggregate<TestUser>?>(null);
 
-        public Task SaveAsync(string key, TestUser state, long offset, CancellationToken cancellationToken)
+        public Task SaveAsync(string key, TestUser state, long offset, int partition, long? expectedOffset, CancellationToken cancellationToken)
         {
             SavedState = state;
             return Task.CompletedTask;

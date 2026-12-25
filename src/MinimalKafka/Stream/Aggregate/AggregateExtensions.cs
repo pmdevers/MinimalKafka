@@ -58,7 +58,8 @@ public static class AggregateExtensions
                 var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
                 try
                 {
-                    await projector.ProcessAsync(context, key, options, cancellationToken).ConfigureAwait(false);
+                    var processor = ActivatorUtilities.CreateInstance<AggregateProcessor<TKey, TState>>(context.RequestServices, options, projector);
+                    await processor.ProcessAsync(context, key, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
