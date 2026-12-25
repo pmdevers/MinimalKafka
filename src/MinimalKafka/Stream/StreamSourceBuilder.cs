@@ -114,7 +114,7 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         Register(context => StoreCurrentMessageAsync(context, topicName));
     }
 
-    private void Register(Func<KafkaContext, Task> handler)
+    private void Register(ConsumerDelegate handler)
     {
         _registry.Add(_topicName, handler);
     }

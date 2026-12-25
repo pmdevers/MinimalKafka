@@ -25,6 +25,32 @@ public class StreamProcessingTests
     }
 
     [Fact]
+    public void MapStream_ShouldRegisterTypedHandlersWithoutReflectionAdapter()
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+
+        app.MapStream<Guid, OrderCreated>("into").Into((_, _, _) => Task.CompletedTask);
+        app.MapStream<Guid, OrderCreated>("branch").Branch(_ => { });
+        app.MapStream<Guid, OrderCreated>("table").ToTable("store");
+        app.MapStream<Guid, OrderCreated>("key-left")
+            .Join<Guid, PaymentReceived>("key-right")
+            .OnKey()
+            .Into((_, _, _) => Task.CompletedTask);
+        app.MapStream<Guid, OrderCreated>("predicate-left")
+            .Join<Guid, PaymentReceived>("predicate-right")
+            .On((_, _) => true)
+            .Into((_, _, _) => Task.CompletedTask);
+
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        foreach (var topic in new[] { "into", "branch", "table", "key-left", "key-right", "predicate-left", "predicate-right" })
+        {
+            var handler = registry.Topics[topic].Handler;
+            Assert.DoesNotContain("MinimalKafka.Runtime.HandlerAdapter", handler.Method.DeclaringType!.FullName);
+        }
+    }
+
+    [Fact]
     public async Task MapStream_Into_ShouldPersistStateAndInvokeProcessor()
     {
         var provider = BuildServiceProvider(out _);
@@ -42,6 +68,20 @@ public class StreamProcessingTests
         await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
 
         stored.Should().Be(OrderCreated.Sample);
+    }
+
+    [Fact]
+    public async Task MapStream_ToTable_ShouldStoreMessage()
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        app.MapStream<Guid, OrderCreated>("orders").ToTable("store");
+
+        var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
+        await provider.GetRequiredService<TopicRegistry>().Topics["orders"].Handler(context);
+
+        var store = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("store");
+        Assert.Equal(context.Value, await store.FindByKeyAsync(context.Key!));
     }
 
     [Fact]

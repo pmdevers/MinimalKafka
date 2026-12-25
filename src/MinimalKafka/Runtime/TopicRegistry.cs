@@ -52,7 +52,13 @@ internal sealed class TopicRegistry : ITopicRegistry
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
         ArgumentNullException.ThrowIfNull(handler);
-        var newHandler = HandlerAdapter.Create(handler);
+        return Add(topic, HandlerAdapter.Create(handler));
+    }
+
+    public TopicRegistration Add(string topic, ConsumerDelegate newHandler)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(topic);
+        ArgumentNullException.ThrowIfNull(newHandler);
 
         if (!_topics.TryAdd(topic, new TopicRegistration(topic, newHandler)))
         {
