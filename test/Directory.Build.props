@@ -5,6 +5,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
+		<InterceptorsNamespaces>$(InterceptorsNamespaces);MinimalKafka.Generated</InterceptorsNamespaces>
 
 		<IsPackable>false</IsPackable>
 		<IsTestProject>true</IsTestProject>

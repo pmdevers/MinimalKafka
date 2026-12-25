@@ -1,0 +1,5 @@
+<Project>
+	<PropertyGroup>
+		<InterceptorsNamespaces>$(InterceptorsNamespaces);MinimalKafka.Generated</InterceptorsNamespaces>
+	</PropertyGroup>
+</Project>
