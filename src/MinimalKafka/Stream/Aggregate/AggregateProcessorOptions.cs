@@ -7,8 +7,11 @@ namespace MinimalKafka.Stream.Aggregate;
 public class AggregateProcessorOptions
 {
     /// <summary>
-    /// Gets or sets a value indicating whether missing state should be created.
+    /// Gets or sets a value indicating whether an event for an aggregate without stored state is applied.
     /// </summary>
+    /// <remarks>When <see langword="true"/> the projector receives <see langword="null"/> (or <see langword="default"/> for value-type states)
+    /// as the current state, so use a nullable or reference state to tell a new aggregate apart from an existing one. When <see langword="false"/>
+    /// the event is not applied and an <see cref="AggregateError"/> with <see cref="AggregateError.MissingStateMessage"/> is published.</remarks>
     public bool CreateMissingState { get; set; } = true;
 
     /// <summary>

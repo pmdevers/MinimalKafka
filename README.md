@@ -96,7 +96,7 @@ app.MapProjector<UserProjector>(config =>
 });
 ```
 
-All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)` and a generated `ProcessAsync(context, key, options, cancellationToken)` method that delegates to `AggregateProcessor<TKey, TState>` using the context's services. The mapping creates the projector and calls this method for each message.
+All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message the mapping creates the projector and an `AggregateProcessor<TKey, TState>` (store from the context's services) that loads state, calls `ApplyAsync`, saves the result and publishes it.
 
 An `Apply` handler may take the key as its first parameter, as in `Apply(string key, User? current, UserCreated @event)`. Two-parameter handlers remain supported. The state-only `IAggregateProjector<TState>` and `[AggregateProjector<TState>]` APIs have been removed; specify both key and state types when migrating.
 

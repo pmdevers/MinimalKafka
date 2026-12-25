@@ -288,8 +288,6 @@ public sealed class KafkaProjectorGenerator : IIncrementalGenerator
             ["KeyType"] = keyType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             ["MappingMethod"] =
                 $"\tstatic global::MinimalKafka.TopicBuilder global::MinimalKafka.Stream.Aggregate.IAggregateProjectorMapping.MapProjector(global::Microsoft.AspNetCore.Builder.IApplicationBuilder builder, global::System.Action<global::MinimalKafka.Stream.Aggregate.AggregateProcessorOptions>? config) =>\n\t\tglobal::MinimalKafka.Stream.Aggregate.AggregateExtensions.MapProjector<{keyType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}, {stateType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}, {type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>(builder, config);\n\n",
-            ["ProcessMethod"] =
-                $"\tpublic global::System.Threading.Tasks.Task ProcessAsync(global::MinimalKafka.KafkaContext context, {keyType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)} key, global::MinimalKafka.Stream.Aggregate.AggregateProcessorOptions options, global::System.Threading.CancellationToken cancellationToken) =>\n\t\tglobal::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<global::MinimalKafka.Stream.Aggregate.AggregateProcessor<{keyType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}, {stateType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>>(context.RequestServices, options, this).ProcessAsync(context, key, cancellationToken);\n\n",
             ["StateType"] = stateType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             ["ApplyMethods"] = RenderApply()
         });

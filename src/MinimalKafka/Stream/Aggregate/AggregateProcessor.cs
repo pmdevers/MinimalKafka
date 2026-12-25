@@ -1,4 +1,6 @@
-﻿namespace MinimalKafka.Stream.Aggregate;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace MinimalKafka.Stream.Aggregate;
 
 
 /// <summary>
@@ -35,11 +37,17 @@ public sealed class AggregateProcessor<TKey, TState>(
         var eventTypeName = AggregateHeaders.ReadEventType(context.Headers);
         if (string.IsNullOrWhiteSpace(eventTypeName))
         {
-            throw new InvalidOperationException($"Aggregate event header '{AggregateHeaders.EventTypeHeaderName}' is missing or empty.");
+            await PublishErrorAsync(
+                context,
+                key,
+                string.Empty,
+                $"Aggregate event header '{AggregateHeaders.EventTypeHeaderName}' is missing or empty.",
+                cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        var stored = await store.GetAsync(key, cancellationToken);
-        if (stored is not null && context.Offset <= stored.LastOffset)
+        var stored = await store.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        if (stored is not null && stored.Partition == context.Partition && context.Offset <= stored.LastOffset)
         {
             return;
         }
@@ -48,7 +56,7 @@ public sealed class AggregateProcessor<TKey, TState>(
         ApplyResults<TState> result;
         if (stored is null && !options.CreateMissingState)
         {
-            result = ApplyResults<TState>.Fail("Missing State");
+            result = ApplyResults<TState>.Fail(AggregateError.MissingStateMessage);
         }
         else
         {
@@ -57,26 +65,39 @@ public sealed class AggregateProcessor<TKey, TState>(
 
         if (!result.Success || result.State is null)
         {
-            await context.Producer.ProduceAsync(
-                options.ErrorTopic,
+            await PublishErrorAsync(
+                context,
                 key,
-                new AggregateError(
-                    key.ToString() ?? string.Empty,
-                    eventTypeName,
-                    result.Message ?? "Event failed to apply",
-                    context.Offset,
-                    DateTime.UtcNow),
-                cancellationToken: cancellationToken);
+                eventTypeName,
+                result.Message ?? "Event failed to apply",
+                cancellationToken).ConfigureAwait(false);
 
             return;
         }
 
-        await store.SaveAsync(key, result.State, context.Offset, cancellationToken);
+        // Publish before saving: a crash in between replays the event (at-least-once) instead of losing the output.
         await context.Producer.ProduceAsync(
             options.StateTopic,
             key,
             result.State,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await store.SaveAsync(key, result.State, context.Offset, context.Partition, stored?.LastOffset, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PublishErrorAsync(KafkaContext context, TKey key, string eventTypeName, string message, CancellationToken cancellationToken)
+    {
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        await context.Producer.ProduceAsync(
+            options.ErrorTopic,
+            key,
+            new AggregateError(
+                key.ToString() ?? string.Empty,
+                eventTypeName,
+                message,
+                context.Offset,
+                timeProvider.GetUtcNow().UtcDateTime,
+                context.Partition),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }
 
