@@ -97,6 +97,12 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
             return null;
         }
 
+        if (handlerExpression is IdentifierNameSyntax or MemberAccessExpressionSyntax
+            && IsDynamicallyDispatched(handler))
+        {
+            return null;
+        }
+
         if (delegateType is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
             && (!SymbolEqualityComparer.Default.Equals(invoke.ReturnType, handler.ReturnType)
                 || invoke.Parameters.Length != handler.Parameters.Length
@@ -118,6 +124,10 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
 #pragma warning restore RSEXPERIMENTAL002
         return location is null ? null : (location.Version, location.Data, body);
     }
+
+    private static bool IsDynamicallyDispatched(IMethodSymbol method) =>
+        method.ContainingType.TypeKind == TypeKind.Interface
+        || (!method.IsStatic && (method.IsVirtual || method.IsAbstract || method.IsOverride));
 
     private static bool IsMapTopic(IMethodSymbol method)
     {

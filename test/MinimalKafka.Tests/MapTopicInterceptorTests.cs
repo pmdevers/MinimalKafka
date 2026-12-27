@@ -135,6 +135,23 @@ public class MapTopicInterceptorTests
     }
 
     [Fact]
+    public async Task MapTopic_WithInterfaceMethodGroup_ShouldUseRuntimeAdapterAndImplementationBinding()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        var probe = new Probe();
+        await using var app = builder.Build();
+
+        IInterfaceHandler handler = new FromValueHandler(probe);
+        app.MapTopic("interface", handler.Handle);
+
+        var registeredHandler = app.Services.GetRequiredService<TopicRegistry>().Topics["interface"].Handler;
+        Assert.Contains("MinimalKafka.Runtime.HandlerAdapter", registeredHandler.Method.DeclaringType!.FullName);
+        await Invoke(app, "interface", probe);
+        Assert.Equal("v", probe.Result);
+    }
+
+    [Fact]
     public async Task MapTopic_WithGenericContainingType_ShouldUseRuntimeAdapter()
     {
         var builder = WebApplication.CreateBuilder();
@@ -214,6 +231,16 @@ public class MapTopicInterceptorTests
     internal sealed class Probe
     {
         public string? Result { get; set; }
+    }
+
+    private interface IInterfaceHandler
+    {
+        void Handle(string payload);
+    }
+
+    private sealed class FromValueHandler(Probe probe) : IInterfaceHandler
+    {
+        public void Handle([FromValue] string payload) => probe.Result = payload;
     }
 
     internal static class GenericOuter<T>
