@@ -323,7 +323,8 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
                     return false;
                 }
 
-                return named.TypeArguments.All(a => IsUsableType(compilation, a));
+                return (named.ContainingType is null || IsUsableType(compilation, named.ContainingType))
+                    && named.TypeArguments.All(a => IsUsableType(compilation, a));
             default:
                 return true;
         }

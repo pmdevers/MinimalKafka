@@ -134,6 +134,48 @@ public class MapTopicInterceptorTests
         Assert.Equal("service", probe.Result);
     }
 
+    [Fact]
+    public async Task MapTopic_WithGenericContainingType_ShouldUseRuntimeAdapter()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        builder.Services.AddSingleton(new GenericOuter<int>.Middle.Payload());
+        await using var app = builder.Build();
+
+        GenericOuter<int>.MapTopics(app);
+
+        var probe = app.Services.GetRequiredService<Probe>();
+        foreach (var topic in new[] { "nested-parameter", "nested-delegate" })
+        {
+            var handler = app.Services.GetRequiredService<TopicRegistry>().Topics[topic].Handler;
+            Assert.Contains("MinimalKafka.Runtime.HandlerAdapter", handler.Method.DeclaringType!.FullName);
+            probe.Result = null;
+            await Invoke(app, topic, probe);
+            Assert.Equal("nested", probe.Result);
+        }
+    }
+
+    [Fact]
+    public async Task MapTopic_WithClosedGenericContainingType_ShouldBeIntercepted()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        builder.Services.AddSingleton(new GenericOuter<int>.Middle.Payload());
+        await using var app = builder.Build();
+
+        app.MapTopic("closed-nested", (GenericOuter<int>.Middle.Payload payload, Probe probe) =>
+        {
+            probe.Result = payload.Value;
+        });
+
+        AssertIntercepted(app, "closed-nested");
+        var probe = app.Services.GetRequiredService<Probe>();
+        await Invoke(app, "closed-nested", probe);
+        Assert.Equal("nested", probe.Result);
+    }
+
     private static void AssertIntercepted(WebApplication app, string topic)
     {
         var handler = app.Services.GetRequiredService<TopicRegistry>().Topics[topic].Handler;
@@ -172,6 +214,28 @@ public class MapTopicInterceptorTests
     internal sealed class Probe
     {
         public string? Result { get; set; }
+    }
+
+    internal static class GenericOuter<T>
+    {
+        internal static void MapTopics(WebApplication app)
+        {
+            app.MapTopic("nested-parameter", (Middle.Payload payload, Probe probe) =>
+            {
+                probe.Result = payload.Value;
+            });
+            app.MapTopic("nested-delegate", (Middle.Handler)((Probe probe) => probe.Result = "nested"));
+        }
+
+        internal static class Middle
+        {
+            internal sealed class Payload
+            {
+                public string Value => "nested";
+            }
+
+            internal delegate void Handler(Probe probe);
+        }
     }
 
     private sealed class NoProducer : IKafkaProducer
