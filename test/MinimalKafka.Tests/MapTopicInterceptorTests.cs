@@ -44,6 +44,36 @@ public class MapTopicInterceptorTests
     }
 
     [Fact]
+    public async Task MapTopic_WithNullableContext_ShouldBindCurrentContext()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddMinimalKafka();
+        builder.Services.AddSingleton(new Probe());
+        await using var app = builder.Build();
+
+        KafkaContext? received = null;
+        app.MapTopic("nullable-context", (KafkaContext? value, Probe probe) =>
+        {
+            received = value;
+            probe.Result = "called";
+        });
+        app.MapTopic("context", (KafkaContext context, Probe probe) =>
+        {
+            received = context;
+            probe.Result = "called";
+        });
+
+        var probe = app.Services.GetRequiredService<Probe>();
+        foreach (var topic in new[] { "nullable-context", "context" })
+        {
+            received = null;
+            AssertIntercepted(app, topic);
+            var context = await Invoke(app, topic, probe);
+            Assert.Same(context, received);
+        }
+    }
+
+    [Fact]
     public async Task MapTopic_WithInterceptedVoidMethodGroup_ShouldInvokeHandler()
     {
         var builder = WebApplication.CreateBuilder();
@@ -205,7 +235,7 @@ public class MapTopicInterceptorTests
 
     private static void HandleVariant(object service, Probe probe) => probe.Result = service.ToString();
 
-    private static async Task Invoke(WebApplication app, string topic, Probe probe)
+    private static async Task<KafkaContext> Invoke(WebApplication app, string topic, Probe probe)
     {
         await using var scope = app.Services.CreateAsyncScope();
         using var cts = new CancellationTokenSource();
@@ -226,6 +256,7 @@ public class MapTopicInterceptorTests
 
         await app.Services.GetRequiredService<TopicRegistry>().Topics[topic].Handler(context);
         Assert.NotNull(probe.Result);
+        return context;
     }
 
     internal sealed class Probe

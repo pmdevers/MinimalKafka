@@ -187,7 +187,7 @@ public sealed class MapTopicInterceptorGenerator : IIncrementalGenerator
             var parameterName = Literal(parameter.Name);
             string expression;
 
-            if (type.ToDisplayString() == "MinimalKafka.KafkaContext")
+            if (SymbolEqualityComparer.Default.Equals(type, compilation.GetTypeByMetadataName("MinimalKafka.KafkaContext")))
             {
                 expression = "context";
             }
