@@ -61,34 +61,6 @@
         "resolved": "2.16.0",
         "contentHash": "cr/wX7+G/rqOwN88Imxxco+OMGG6XslgSFh9xMb3utHY7/iWfssD2AY9MF7rsGdGm+mGuRw+1IQ+Zslris9IoQ=="
       },
-      "Microsoft.AspNetCore.Http.Features": {
-        "type": "Transitive",
-        "resolved": "2.3.13",
-        "contentHash": "B4qCTzbJlz/pLUThK/bkh+ENcw/54Ugd+OiE1H2t9hI9vdjzz1ZKsHx/EWDi1wDx2eaXKltw9V41DTAEzSm7IA==",
-        "dependencies": {
-          "Microsoft.Extensions.Primitives": "8.0.0"
-        }
-      },
-      "Microsoft.Extensions.Caching.Abstractions": {
-        "type": "Transitive",
-        "resolved": "8.0.0",
-        "contentHash": "3KuSxeHoNYdxVYfg2IRZCThcrlJ1XJqIXkAWikCsbm5C/bCjv7G0WoKDyuR98Q+T607QT2Zl5GsbGRkENcV2yQ==",
-        "dependencies": {
-          "Microsoft.Extensions.Primitives": "8.0.0"
-        }
-      },
-      "Microsoft.Extensions.Caching.Memory": {
-        "type": "Transitive",
-        "resolved": "8.0.1",
-        "contentHash": "HFDnhYLccngrzyGgHkjEDU5FMLn4MpOsr5ElgsBMC4yx6lJh4jeWO7fHS8+TXPq+dgxCmUa/Trl8svObmwW4QA==",
-        "dependencies": {
-          "Microsoft.Extensions.Caching.Abstractions": "8.0.0",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "8.0.2",
-          "Microsoft.Extensions.Logging.Abstractions": "8.0.2",
-          "Microsoft.Extensions.Options": "8.0.2",
-          "Microsoft.Extensions.Primitives": "8.0.0"
-        }
-      },
       "Microsoft.Extensions.Configuration": {
         "type": "Transitive",
         "resolved": "11.0.0",
@@ -404,7 +376,6 @@
           "Confluent.SchemaRegistry": "[2.16.0, )",
           "Confluent.SchemaRegistry.Serdes.Avro": "[2.16.0, )",
           "Confluent.SchemaRegistry.Serdes.Protobuf": "[2.16.0, )",
-          "Microsoft.AspNetCore.Http.Abstractions": "[2.3.14, )",
           "Microsoft.Extensions.Hosting": "[11.0.0, )",
           "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )",
           "System.Linq.Async": "[7.0.1, )",
@@ -418,7 +389,6 @@
         "contentHash": "6UVDFqvC5ucdbPh365Nxbvzm4RPAV4nNDRaK9gHFSpuptIUHHOjqOhiTnolH8eSaSjx0CQlL1wEWijEg4XYm5Q==",
         "dependencies": {
           "Confluent.Kafka": "2.16.0",
-          "Microsoft.Extensions.Caching.Memory": "8.0.1",
           "Newtonsoft.Json": "13.0.1"
         }
       },
@@ -445,16 +415,6 @@
           "NodaTime": "3.3.3",
           "protobuf-net": "3.3.21",
           "protobuf-net.Reflection": "3.3.21"
-        }
-      },
-      "Microsoft.AspNetCore.Http.Abstractions": {
-        "type": "CentralTransitive",
-        "requested": "[2.3.14, )",
-        "resolved": "2.3.14",
-        "contentHash": "QZAX9SnL88A/ea0XV/GpyH93gwdP81n8XRq/WxpL119lf951LPCKCvejzLUV1cFabFW3AlhXSxZ8jY9DGBsqyA==",
-        "dependencies": {
-          "Microsoft.AspNetCore.Http.Features": "2.3.13",
-          "System.Text.Encodings.Web": "8.0.0"
         }
       },
       "Microsoft.Extensions.Hosting": {
