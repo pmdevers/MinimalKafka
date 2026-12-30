@@ -17,11 +17,10 @@ public class KeyedProjectorMappingTests
     public async Task MapProjector_UsesSelectedProjectorAndTypedStore()
     {
         var store = Substitute.For<IAggregateStore<string, ExampleUser>>();
-        store.GetAsync("user-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<ExampleUser>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, ExampleUser>>(store);
         services.AddSingleton(Substitute.For<IAggregateProjector<string, ExampleUser>>());
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
@@ -51,8 +50,9 @@ public class KeyedProjectorMappingTests
         await provider.GetRequiredService<TopicRegistry>().Topics["input-events"].Handler(context);
 
         Assert.Equal(1, configureCount);
-        await store.Received(1).SaveAsync("user-1", Arg.Is<ExampleUser>(user => user.UserId == "user-1" && user.Name == "Pat"), 7, 0, null, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("output-state", "user-1", Arg.Is<ExampleUser>(user => user.UserId == "user-1" && user.Name == "Pat"), null, null, CancellationToken.None);
+        await store.Received(1).CommitAsync("user-1",
+            Arg.Is<AggregateSnapshot<ExampleUser>>(s => s.State.UserId == "user-1" && s.State.Name == "Pat"),
+            null, Arg.Is<AggregateOutboxMessage<string, ExampleUser>>(m => m.Topic == "output-state" && m.Offset == 7), CancellationToken.None);
     }
 
     [Theory]
@@ -62,11 +62,10 @@ public class KeyedProjectorMappingTests
     {
         var key = Guid.Parse("eb1903f3-56a5-4ba2-94fc-778301c4242a");
         var store = Substitute.For<IAggregateStore<Guid, int>>();
-        store.GetAsync(key, CancellationToken.None).Returns(Task.FromResult<Aggregate<int>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<Guid, int>>(store);
         services.AddSingleton<CounterProjector>();
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
@@ -100,8 +99,8 @@ public class KeyedProjectorMappingTests
 
         await provider.GetRequiredService<TopicRegistry>().Topics["counter-events"].Handler(context);
 
-        await store.Received(1).SaveAsync(key, 4, 8, 0, null, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("counter-state", key, 4, null, null, CancellationToken.None);
+        await store.Received(1).CommitAsync(key, Arg.Is<AggregateSnapshot<int>>(s => s.State == 4), null,
+            Arg.Is<AggregateOutboxMessage<Guid, int>>(m => m.Topic == "counter-state" && m.Offset == 8), CancellationToken.None);
     }
 
     [Fact]
@@ -110,11 +109,11 @@ public class KeyedProjectorMappingTests
         var store = Substitute.For<IAggregateStore<string, int>>();
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
-        store.GetAsync("first", token).Returns(Task.FromResult<Aggregate<int>?>(null));
+        store.LoadAsync("first", token).Returns(Task.FromResult<AggregateSnapshot<int>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
         using var provider = services.BuildServiceProvider();
         var context = CreateScopedContext(provider, producer, "first");
         var options = new AggregateProcessorOptions { StateTopic = "scoped-state", ErrorTopic = "scoped-errors" };
@@ -123,12 +122,13 @@ public class KeyedProjectorMappingTests
         var processor = new AggregateProcessor<string, int>(store, projector, options);
 
         await processor.ProcessAsync(context, "first", token);
-        store.GetAsync("first", token).Returns(Task.FromResult<Aggregate<int>?>(new Aggregate<int>(5, 1)));
+        store.LoadAsync("first", token).Returns(Task.FromResult<AggregateSnapshot<int>?>(
+            new AggregateSnapshot<int>(5, 1, new Dictionary<AggregatePartition, long> { [new("scoped-events", 0)] = 1 })));
         await processor.ProcessAsync(context, "first", token);
 
-        await store.Received(2).GetAsync("first", token);
-        await store.Received(1).SaveAsync("first", 5, 1, 0, null, token);
-        await producer.Received(1).ProduceAsync("scoped-state", "first", 5, null, null, token);
+        await store.Received(2).LoadAsync("first", token);
+        await store.Received(1).CommitAsync("first", Arg.Is<AggregateSnapshot<int>>(s => s.State == 5), null,
+            Arg.Is<AggregateOutboxMessage<string, int>>(m => m.Topic == "scoped-state"), token);
         await producer.DidNotReceiveWithAnyArgs().ProduceAsync<string, AggregateError>(default!, default!, default!, default, default, default);
     }
 
@@ -150,11 +150,10 @@ public class KeyedProjectorMappingTests
     public async Task MapProjector_PassesBoundKeyToApplyHandler()
     {
         var store = Substitute.For<IAggregateStore<string, string>>();
-        store.GetAsync("message-key", CancellationToken.None).Returns(Task.FromResult<Aggregate<string>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, string>>(store);
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
         app.MapProjector<KeyAwareProjector>(options =>
@@ -167,8 +166,8 @@ public class KeyedProjectorMappingTests
 
         await provider.GetRequiredService<TopicRegistry>().Topics["scoped-events"].Handler(context);
 
-        await store.Received(1).SaveAsync("message-key", "message-key:new:2", 1, 0, null, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("scoped-state", "message-key", "message-key:new:2", null, null, CancellationToken.None);
+        await store.Received(1).CommitAsync("message-key", Arg.Is<AggregateSnapshot<string>>(s => s.State == "message-key:new:2"), null,
+            Arg.Any<AggregateOutboxMessage<string, string>>(), CancellationToken.None);
     }
 
     [Fact]
@@ -178,8 +177,7 @@ public class KeyedProjectorMappingTests
         services.AddMinimalKafka();
         services.AddScoped<ProcessingCapture>();
         var store = Substitute.For<IAggregateStore<string, int>>();
-        store.GetAsync("first", CancellationToken.None).Returns(Task.FromResult<Aggregate<int>?>(null));
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         IApplicationBuilder app = new ApplicationBuilder(provider);
         app.MapProjector<string, int, ProcessingProjector>(options =>
@@ -199,7 +197,8 @@ public class KeyedProjectorMappingTests
         Assert.Equal("first", capture.Key);
         Assert.Null(capture.Current);
         Assert.Equal(CancellationToken.None, capture.CancellationToken);
-        await producer.Received(1).ProduceAsync("scoped-state", "first", 42, null, null, CancellationToken.None);
+        await store.Received(1).CommitAsync("first", Arg.Is<AggregateSnapshot<int>>(s => s.State == 42), null,
+            Arg.Any<AggregateOutboxMessage<string, int>>(), CancellationToken.None);
         Assert.Equal(1, capture.Disposals);
     }
 
@@ -207,11 +206,10 @@ public class KeyedProjectorMappingTests
     public async Task MapProjector_UsesProcessorForTwoParameterHandler()
     {
         var store = Substitute.For<IAggregateStore<string, TestUser>>();
-        store.GetAsync("first", CancellationToken.None).Returns(Task.FromResult<Aggregate<TestUser>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, TestUser>>(store);
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
         app.MapProjector<string, TestUser, TestUserProjector>(options =>
@@ -236,19 +234,18 @@ public class KeyedProjectorMappingTests
 
         await provider.GetRequiredService<TopicRegistry>().Topics["events"].Handler(context);
 
-        await store.Received(1).SaveAsync("first", new TestUser("first", "Pat"), 1, 0, null, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("state", "first", new TestUser("first", "Pat"), null, null, CancellationToken.None);
+        await store.Received(1).CommitAsync("first", Arg.Is<AggregateSnapshot<TestUser>>(s => s.State == new TestUser("first", "Pat")), null,
+            Arg.Is<AggregateOutboxMessage<string, TestUser>>(m => m.Topic == "state"), CancellationToken.None);
     }
 
     [Fact]
     public async Task MapProjector_ResolvesProjectorDependenciesFromMessageScope()
     {
         var store = Substitute.For<IAggregateStore<string, int>>();
-        store.GetAsync(Arg.Any<string>(), CancellationToken.None).Returns(Task.FromResult<Aggregate<int>?>(null));
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton(store);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
         services.AddScoped<ScopedProjectorDependency>();
         services.AddScoped<ScopedDependencyProjector>(_ => throw new InvalidOperationException("Registered projector must not be resolved."));
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -272,10 +269,10 @@ public class KeyedProjectorMappingTests
         await handler(first);
         await handler(second);
 
-        await store.Received(2).SaveAsync("first", 5, 1, 0, null, CancellationToken.None);
-        await store.Received(1).SaveAsync("second", 9, 1, 0, null, CancellationToken.None);
-        await producer.Received(2).ProduceAsync("scoped-state", "first", 5, null, null, CancellationToken.None);
-        await producer.Received(1).ProduceAsync("scoped-state", "second", 9, null, null, CancellationToken.None);
+        await store.Received(2).CommitAsync("first", Arg.Is<AggregateSnapshot<int>>(s => s.State == 5), null,
+            Arg.Any<AggregateOutboxMessage<string, int>>(), CancellationToken.None);
+        await store.Received(1).CommitAsync("second", Arg.Is<AggregateSnapshot<int>>(s => s.State == 9), null,
+            Arg.Any<AggregateOutboxMessage<string, int>>(), CancellationToken.None);
         Assert.Equal(2, firstScope.ServiceProvider.GetRequiredService<ScopedProjectorDependency>().Disposals);
         Assert.Equal(1, secondScope.ServiceProvider.GetRequiredService<ScopedProjectorDependency>().Disposals);
     }

@@ -13,7 +13,7 @@ public static class GetUser
         [FromRoute] string id,
         CancellationToken cancellationToken)
     {
-        var user = await aggregateStore.GetAsync(id, cancellationToken);
+        var user = await aggregateStore.LoadAsync(id, cancellationToken);
         if (user is null)
         {
             return Results.NotFound();

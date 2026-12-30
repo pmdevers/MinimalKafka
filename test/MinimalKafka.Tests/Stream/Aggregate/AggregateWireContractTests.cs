@@ -30,7 +30,8 @@ public class AggregateWireContractTests
         await processor.ProcessAsync(context, "u-1", CancellationToken.None);
 
         await serializer.Received(1).DeserializeAsync(payload, typeof(TestUserCreated), "events", context.Headers, CancellationToken.None);
-        await store.Received(1).SaveAsync("u-1", new TestUser("u-1", "pat"), 1, 0, null, CancellationToken.None);
+        await store.Received(1).CommitAsync("u-1", Arg.Is<AggregateSnapshot<TestUser>>(s => s.State == new TestUser("u-1", "pat")), null,
+            Arg.Is<AggregateOutboxMessage<string, TestUser>>(m => m.Topic == "users" && m.Offset == 1), CancellationToken.None);
     }
 
     [Theory]
@@ -57,15 +58,15 @@ public class AggregateWireContractTests
             null,
             null,
             CancellationToken.None);
-        await store.DidNotReceiveWithAnyArgs().SaveAsync(default!, default!, default, default, default, default);
+        await store.DidNotReceiveWithAnyArgs().CommitAsync(default!, default!, default, default!, default);
     }
 
     [Fact]
     public async Task ProcessAsync_AppliesEventWithSameOffsetFromDifferentPartition()
     {
         var store = Substitute.For<IAggregateStore<string, TestUser>>();
-        store.GetAsync("u-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<TestUser>?>(
-            new Aggregate<TestUser>(new TestUser("u-1", "pat"), 1, 5)));
+        store.LoadAsync("u-1", CancellationToken.None).Returns(Task.FromResult<AggregateSnapshot<TestUser>?>(
+            new AggregateSnapshot<TestUser>(new TestUser("u-1", "pat"), 1, new Dictionary<AggregatePartition, long> { [new("events", 5)] = 1 })));
         var producer = Substitute.For<IKafkaProducer>();
         var payload = new byte[] { 1 };
         var serializer = Substitute.For<IKafkaSerializer>();
@@ -78,7 +79,8 @@ public class AggregateWireContractTests
 
         await CreateProcessor(store).ProcessAsync(context, "u-1", CancellationToken.None);
 
-        await store.Received(1).SaveAsync("u-1", Arg.Any<TestUser>(), 1, 0, 1L, CancellationToken.None);
+        await store.Received(1).CommitAsync("u-1", Arg.Is<AggregateSnapshot<TestUser>>(s => s.Offsets.Count == 2),
+            1L, Arg.Any<AggregateOutboxMessage<string, TestUser>>(), CancellationToken.None);
     }
 
     [Fact]
@@ -104,7 +106,8 @@ public class AggregateWireContractTests
     public async Task ProcessAsync_DoesNotDeserializeAnAlreadyAppliedOffset()
     {
         var store = Substitute.For<IAggregateStore<string, TestUser>>();
-        store.GetAsync("u-1", CancellationToken.None).Returns(Task.FromResult<Aggregate<TestUser>?>(new Aggregate<TestUser>(new TestUser("u-1", "pat"), 1)));
+        store.LoadAsync("u-1", CancellationToken.None).Returns(Task.FromResult<AggregateSnapshot<TestUser>?>(
+            new AggregateSnapshot<TestUser>(new TestUser("u-1", "pat"), 1, new Dictionary<AggregatePartition, long> { [new("events", 0)] = 1 })));
         var serializers = Substitute.For<IKafkaSerializerRegistry>();
         var context = CreateContext(Substitute.For<IKafkaProducer>(), [], MessageFormats.Json, serializers);
         context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(TestUserCreated));

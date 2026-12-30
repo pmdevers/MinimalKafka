@@ -1,5 +1,6 @@
 ﻿using Confluent.Kafka;
 using Microsoft.Extensions.Logging;
+using MinimalKafka.Stream.Aggregate;
 using System.Text;
 
 namespace MinimalKafka.Middleware.Resilience;
@@ -7,6 +8,7 @@ namespace MinimalKafka.Middleware.Resilience;
 /// <summary>
 /// Publishes a message that failed downstream processing to a dead letter topic and lets the consumer move on.
 /// If publishing to the dead letter topic fails, the exception propagates and the offset is not committed.
+/// Aggregate storage and concurrency failures propagate rather than being treated as poison messages.
 /// </summary>
 internal sealed class DeadLetterMiddleware(string deadLetterTopic, ILogger<DeadLetterMiddleware> logger) : IConsumerMiddleware
 {
@@ -22,7 +24,8 @@ internal sealed class DeadLetterMiddleware(string deadLetterTopic, ILogger<DeadL
         {
             await next(context).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!context.CancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (exception is not AggregateConcurrencyException and not AggregateStorageException &&
+            !context.CancellationToken.IsCancellationRequested)
         {
             logger.LogError(
                 exception,

@@ -83,10 +83,11 @@ public partial class UserProjector
 }
 ```
 
-Register an `IAggregateStore<string, User>` in dependency injection, then map the projector. The projector does not need to be registered:
+Register a transactional `IAggregateStore<string, User>` and its dispatcher. Then map the projector; the projector itself does not need to be registered:
 
 ```csharp
 builder.Services.AddSingleton<IAggregateStore<string, User>, UserStore>();
+builder.Services.AddAggregateOutbox<string, User>();
 
 app.MapProjector<UserProjector>(config =>
 {
@@ -96,7 +97,49 @@ app.MapProjector<UserProjector>(config =>
 });
 ```
 
-All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message the mapping creates the projector and an `AggregateProcessor<TKey, TState>` (store from the context's services) that loads state, calls `ApplyAsync`, saves the result and publishes it.
+All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
+
+`IAggregateStore` is a contract. A production store must atomically compare the snapshot revision and persist the state, checkpoints, and pending message, return isolated copies, retain pending output across restarts, and coordinate its dispatch lease across all instances sharing that store. A lease is held during publication and acknowledgement, but a lost connection can release it while a publish is still in flight. The example in-memory implementation is **not durable**, only coordinates within one process, and copies keys and states with JSON serialization. Keys must have stable equality and hash codes while stored. Process each input topic partition in offset order; ordering between different partitions is not defined. Projector `Apply` methods can be retried on conflicts and must not perform non-idempotent external side effects.
+
+Delivery is at least once with a durable store: a crash after publication but before acknowledgement may cause a duplicate. Outputs carry `x-aggregate-outbox-id` and `x-aggregate-revision` headers. Downstream consumers must deduplicate by ID and reject stale revisions per aggregate key when they require ordered state, including after ambiguous publication failures. A dispatcher publishes pending records in store commit order.
+
+An exhausted aggregate concurrency conflict or aggregate storage failure bypasses the built-in dead-letter middleware and propagates, so the input offset is not committed by that middleware. Other custom middleware must likewise avoid swallowing those exceptions.
+
+Aggregate readers use `LoadAsync`; implementations atomically save state and output with `CommitAsync`. Snapshots must include their actual input topic, partition, offset, and revision; do not infer checkpoints from legacy snapshots with missing metadata.
+
+#### PostgreSQL storage
+
+The `MinimalKafka.PostgreSQL` package uses EF Core and Npgsql for both stream storage and aggregate/outbox storage:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithPostgreSQL(builder.Configuration.GetConnectionString("KafkaStore")!, "my-service"));
+builder.Services.AddAggregateOutbox<string, User>();
+```
+
+Register `AddAggregateOutbox<TKey, TState>()` once for each aggregate key/state pair. `WithPostgreSQL` automatically initializes its `minimal_kafka` schema at startup; the configured database user needs permission to create the schema, tables, and indexes. Schema version 1 is tracked in the database; an unsupported version causes startup to fail. The optional store namespace separates different applications sharing a database and must remain stable across restarts.
+
+The initializer does not migrate existing tables. Databases created by earlier development versions with the old aggregate schema need to be recreated before use.
+
+Keys and states are persisted with `System.Text.Json`; keys must have a stable JSON representation. Aggregate stores are separated by namespace and key/state type: projectors using the same namespace and types share a store, and changing those type identities requires a data migration. Stream records are separated by namespace and physical topic. Indexed keys are subject to PostgreSQL's B-tree index-entry size limits. PostgreSQL uses advisory locks to serialize aggregate commits and coordinate dispatchers.
+
+PostgreSQL and Kafka do not share a transaction. If a database session is lost while a Kafka publish is in flight, its advisory lock may be released before that publish finishes. Downstream consumers requiring ordered state must reject stale `x-aggregate-revision` values and deduplicate `x-aggregate-outbox-id`, as described above.
+
+The `examples/PostgreSQLExample` project demonstrates publishing counter events, processing them with a PostgreSQL-backed aggregate and outbox, and querying the persisted state. Start Kafka and PostgreSQL, then set the PostgreSQL connection string through `ConnectionStrings__KafkaStore` (for example, using an environment variable). The database user needs schema-creation permissions. Kafka defaults to `127.0.0.1:19092`; override `Kafka__Common__bootstrap.servers` if necessary. If automatic topic creation is disabled, create `postgres-counter-events`, `postgres-counter-states`, and `postgres-counter-errors` first.
+
+```sh
+dotnet run --project examples/PostgreSQLExample -- --urls http://localhost:5055
+curl -X POST http://localhost:5055/counters/example/increments
+curl http://localhost:5055/counters/example
+```
+
+The POST returns once Kafka accepts the event; the GET may return 404 until the consumer processes it. Restart the application and query again to see the persisted state.
+
+PostgreSQL integration tests run when `MINIMAL_KAFKA_POSTGRES_TEST_CONNECTION` contains a connection string for a disposable test database:
+
+```sh
+dotnet test test/MinimalKafka.PostgreSQL.Tests/MinimalKafka.PostgreSQL.Tests.csproj -c Release
+```
 
 An `Apply` handler may take the key as its first parameter, as in `Apply(string key, User? current, UserCreated @event)`. Two-parameter handlers remain supported. The state-only `IAggregateProjector<TState>` and `[AggregateProjector<TState>]` APIs have been removed; specify both key and state types when migrating.
 

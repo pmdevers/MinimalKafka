@@ -7,9 +7,9 @@ namespace MinimalKafka.Stream.Aggregate;
 /// Processes incoming values for an aggregate key by loading state, applying updates, persisting the new state, and
 /// publishing the outcome.
 /// </summary>
-/// <remarks>Skips processing when the incoming offset is not newer than the stored offset. When apply fails or no
-/// state is produced, publishes an error record to the configured error topic; otherwise saves state and publishes it
-/// to the configured output topic.</remarks>
+/// <remarks>Skips previously applied offsets per input topic partition. Successful state transitions and pending
+/// output are saved atomically through <see cref="IAggregateStore{TKey, TState}"/>; errors are published to
+/// the configured error topic. A separate dispatcher publishes pending state.</remarks>
 /// <typeparam name="TKey">The aggregate key type.</typeparam>
 /// <typeparam name="TState">The aggregate state type.</typeparam>
 /// <param name="store">Provides aggregate state persistence and offset tracking.</param>
@@ -26,8 +26,8 @@ public sealed class AggregateProcessor<TKey, TState>(
     /// Processes an event by loading the current aggregate state, applying the incoming value, and publishing either
     /// the updated state or an error message.
     /// </summary>
-    /// <remarks>If a stored offset is greater than or equal to the current offset, processing is skipped to
-    /// avoid reprocessing older or duplicate messages.</remarks>
+    /// <remarks>If the checkpoint for the input topic and partition is at least the current offset, processing is
+    /// skipped. Concurrency conflicts are retried up to three times, then propagated.</remarks>
     /// <param name="context">Provides Kafka metadata and producer access used to enforce offset ordering and publish output messages.</param>
     /// <param name="key">Identifies the aggregate state to load and persist.</param>
     /// <param name="cancellationToken">Propagates notification that the operation should be canceled.</param>
@@ -46,42 +46,64 @@ public sealed class AggregateProcessor<TKey, TState>(
             return;
         }
 
-        var stored = await store.GetAsync(key, cancellationToken).ConfigureAwait(false);
-        if (stored is not null && stored.Partition == context.Partition && context.Offset <= stored.LastOffset)
+        var partition = new AggregatePartition(context.Topic, context.Partition);
+        var attempt = 0;
+        while (true)
         {
-            return;
-        }
+            AggregateSnapshot<TState>? stored;
+            try
+            {
+                stored = await store.LoadAsync(key, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not AggregateConcurrencyException)
+            {
+                throw new AggregateStorageException("Failed to load aggregate state.", exception);
+            }
+            if (stored is not null && (stored.Revision <= 0 || stored.Offsets is null || stored.Offsets.Count == 0 ||
+                stored.Offsets.Keys.Any(item => string.IsNullOrWhiteSpace(item.Topic))))
+            {
+                throw new AggregateStorageException("Aggregate snapshot is missing a valid revision or source checkpoints; migrate or rebuild it before processing.");
+            }
+            if (stored is not null && stored.Offsets.TryGetValue(partition, out var offset) && context.Offset <= offset)
+            {
+                return;
+            }
 
-        var current = stored is null ? default : stored.State;
-        ApplyResults<TState> result;
-        if (stored is null && !options.CreateMissingState)
-        {
-            result = ApplyResults<TState>.Fail(AggregateError.MissingStateMessage);
-        }
-        else
-        {
-            result = await projector.ApplyAsync(context, key, current, cancellationToken).ConfigureAwait(false);
-        }
+            var current = stored is null ? default : stored.State;
+            var result = stored is null && !options.CreateMissingState
+                ? ApplyResults<TState>.Fail(AggregateError.MissingStateMessage)
+                : await projector.ApplyAsync(context, key, current, cancellationToken).ConfigureAwait(false);
 
-        if (!result.Success || result.State is null)
-        {
-            await PublishErrorAsync(
-                context,
-                key,
-                eventTypeName,
-                result.Message ?? "Event failed to apply",
-                cancellationToken).ConfigureAwait(false);
+            if (!result.Success || result.State is null)
+            {
+                await PublishErrorAsync(context, key, eventTypeName,
+                    result.Message ?? "Event failed to apply", cancellationToken).ConfigureAwait(false);
+                return;
+            }
 
-            return;
+            var offsets = stored is null
+                ? new Dictionary<AggregatePartition, long>()
+                : new Dictionary<AggregatePartition, long>(stored.Offsets);
+            offsets[partition] = context.Offset;
+            var revision = checked((stored?.Revision ?? 0) + 1);
+            var snapshot = new AggregateSnapshot<TState>(result.State, revision, offsets);
+            var correlationId = string.IsNullOrWhiteSpace(context.CorrelationId) ? Guid.NewGuid().ToString("D") : context.CorrelationId;
+            var output = new AggregateOutboxMessage<TKey, TState>(
+                Guid.NewGuid(), options.StateTopic, key, result.State, revision, correlationId, partition, context.Offset);
+            try
+            {
+                await store.CommitAsync(key, snapshot, stored?.Revision, output, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (AggregateConcurrencyException) when (++attempt < 3)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not AggregateConcurrencyException)
+            {
+                throw new AggregateStorageException("Failed to commit aggregate state and outbox message.", exception);
+            }
         }
-
-        // Publish before saving: a crash in between replays the event (at-least-once) instead of losing the output.
-        await context.Producer.ProduceAsync(
-            options.StateTopic,
-            key,
-            result.State,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        await store.SaveAsync(key, result.State, context.Offset, context.Partition, stored?.LastOffset, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PublishErrorAsync(KafkaContext context, TKey key, string eventTypeName, string message, CancellationToken cancellationToken)
