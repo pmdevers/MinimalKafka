@@ -16,7 +16,6 @@ public static class InfrastructureExtensions
             {
                 services.AddSingleton<InMemoryAggregateStore<string, User>>();
                 services.AddSingleton<IAggregateStore<string, User>>(sp => sp.GetRequiredService<InMemoryAggregateStore<string, User>>());
-                services.AddAggregateOutbox<string, User>();
             }
             else
             {

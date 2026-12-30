@@ -9,7 +9,6 @@ var connectionString = builder.Configuration.GetConnectionString("KafkaStore")
 
 builder.Services.AddMinimalKafka(kafka =>
     kafka.WithPostgreSQL(connectionString, "postgresql-counter-example"));
-builder.Services.AddAggregateOutbox<string, Counter>();
 
 var app = builder.Build();
 

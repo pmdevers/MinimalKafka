@@ -53,7 +53,7 @@ public static class AggregateExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(options.StateTopic);
             ArgumentException.ThrowIfNullOrWhiteSpace(options.ErrorTopic);
 
-            return builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
+            var topic = builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
             {
                 var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
                 try
@@ -73,6 +73,9 @@ public static class AggregateExtensions
                     }
                 }
             });
+            builder.ApplicationServices.GetRequiredService<AggregateOutboxRegistry>()
+                .Add(new AggregateOutboxRegistration<TKey, TState>());
+            return topic;
         }
     }
 }

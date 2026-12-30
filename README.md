@@ -83,11 +83,10 @@ public partial class UserProjector
 }
 ```
 
-Register a transactional `IAggregateStore<string, User>` and its dispatcher. Then map the projector; the projector itself does not need to be registered:
+Register a transactional `IAggregateStore<string, User>`. Then map the projector; the projector itself does not need to be registered:
 
 ```csharp
 builder.Services.AddSingleton<IAggregateStore<string, User>, UserStore>();
-builder.Services.AddAggregateOutbox<string, User>();
 
 app.MapProjector<UserProjector>(config =>
 {
@@ -97,7 +96,7 @@ app.MapProjector<UserProjector>(config =>
 });
 ```
 
-All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
+All three topic names are required. Mapping a projector automatically enables outbox dispatch for its key/state type pair. For a store without a mapped projector, `AddAggregateOutbox<TKey, TState>()` can explicitly enable dispatch. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
 
 `IAggregateStore` is a contract. A production store must atomically compare the snapshot revision and persist the state, checkpoints, and pending message, return isolated copies, retain pending output across restarts, and coordinate its dispatch lease across all instances sharing that store. A lease is held during publication and acknowledgement, but a lost connection can release it while a publish is still in flight. The example in-memory implementation is **not durable**, only coordinates within one process, and copies keys and states with JSON serialization. Keys must have stable equality and hash codes while stored. Process each input topic partition in offset order; ordering between different partitions is not defined. Projector `Apply` methods can be retried on conflicts and must not perform non-idempotent external side effects.
 
@@ -114,10 +113,9 @@ The `MinimalKafka.PostgreSQL` package uses EF Core and Npgsql for both stream st
 ```csharp
 builder.Services.AddMinimalKafka(kafka =>
     kafka.WithPostgreSQL(builder.Configuration.GetConnectionString("KafkaStore")!, "my-service"));
-builder.Services.AddAggregateOutbox<string, User>();
 ```
 
-Register `AddAggregateOutbox<TKey, TState>()` once for each aggregate key/state pair. `WithPostgreSQL` automatically initializes its `minimal_kafka` schema at startup; the configured database user needs permission to create the schema, tables, and indexes. Schema version 1 is tracked in the database; an unsupported version causes startup to fail. The optional store namespace separates different applications sharing a database and must remain stable across restarts.
+`WithPostgreSQL` automatically initializes its `minimal_kafka` schema at startup; the configured database user needs permission to create the schema, tables, and indexes. Schema version 1 is tracked in the database; an unsupported version causes startup to fail. The optional store namespace separates different applications sharing a database and must remain stable across restarts.
 
 The initializer does not migrate existing tables. Databases created by earlier development versions with the old aggregate schema need to be recreated before use.
 

@@ -1,4 +1,5 @@
 using Confluent.Kafka;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MinimalKafka.Producing;
@@ -173,8 +174,16 @@ public sealed class PostgreSQLStoreTests
         var pending = await store.GetPendingAsync(CancellationToken.None);
         Assert.NotNull(pending);
 
+        var app = Substitute.For<IApplicationBuilder>();
+        app.ApplicationServices.Returns(test.Provider);
+        app.MapProjector<string, State, StateProjector>(options =>
+        {
+            options.EventsTopic = "events";
+            options.StateTopic = "state";
+            options.ErrorTopic = "errors";
+        });
         var dispatcher = test.Provider.GetServices<IHostedService>()
-            .Single(service => service.GetType().Name.StartsWith("AggregateOutboxDispatcher", StringComparison.Ordinal));
+            .Single(service => service.GetType().Name == "AggregateOutboxDispatcher");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
@@ -233,7 +242,6 @@ public sealed class PostgreSQLStoreTests
         {
             var services = new ServiceCollection().AddLogging();
             services.AddMinimalKafka(builder => builder.WithPostgreSQL(connectionString, storeNamespace));
-            services.AddAggregateOutbox<string, State>();
             services.AddSingleton<IKafkaProducer>(Substitute.For<IKafkaProducer>());
             services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
