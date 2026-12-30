@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using MinimalKafka.Attributes;
+using MinimalKafka.Runtime;
 
 namespace MinimalKafka.Stream.Aggregate;
 
@@ -53,12 +53,13 @@ public static class AggregateExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(options.StateTopic);
             ArgumentException.ThrowIfNullOrWhiteSpace(options.ErrorTopic);
 
-            return builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
+            return builder.MapConsumer(options.EventsTopic, async context =>
             {
+                var key = await HandlerBinder.BindKeyAsync<TKey>(context, "key").ConfigureAwait(false);
                 var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
                 try
                 {
-                    await projector.ProcessAsync(context, key, options, cancellationToken).ConfigureAwait(false);
+                    await projector.ProcessAsync(context, key, options, context.CancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {

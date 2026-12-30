@@ -98,7 +98,9 @@ public class KeyedProjectorMappingTests
             }, producer, provider, CancellationToken.None);
         context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(Increment));
 
-        await provider.GetRequiredService<TopicRegistry>().Topics["counter-events"].Handler(context);
+        var handler = provider.GetRequiredService<TopicRegistry>().Topics["counter-events"].Handler;
+        Assert.DoesNotContain("MinimalKafka.Runtime.HandlerAdapter", handler.Method.DeclaringType!.FullName);
+        await handler(context);
 
         await store.Received(1).SaveAsync(key, 4, 8, CancellationToken.None);
         await producer.Received(1).ProduceAsync("counter-state", key, 4, null, null, CancellationToken.None);
@@ -184,7 +186,8 @@ public class KeyedProjectorMappingTests
             options.ErrorTopic = "scoped-errors";
         });
         using var scope = provider.CreateScope();
-        var context = CreateScopedContext(scope.ServiceProvider, Substitute.For<IKafkaProducer>(), "first");
+        using var cancellation = new CancellationTokenSource();
+        var context = CreateScopedContext(scope.ServiceProvider, Substitute.For<IKafkaProducer>(), "first", cancellation.Token);
         var capture = scope.ServiceProvider.GetRequiredService<ProcessingCapture>();
 
         await provider.GetRequiredService<TopicRegistry>().Topics["scoped-events"].Handler(context);
@@ -194,7 +197,7 @@ public class KeyedProjectorMappingTests
         Assert.NotNull(capture.Options);
         Assert.Equal("scoped-state", capture.Options.StateTopic);
         Assert.Equal("scoped-errors", capture.Options.ErrorTopic);
-        Assert.Equal(CancellationToken.None, capture.CancellationToken);
+        Assert.Equal(cancellation.Token, capture.CancellationToken);
         Assert.Equal(1, capture.Disposals);
     }
 
@@ -307,7 +310,7 @@ public class KeyedProjectorMappingTests
         Assert.Equal(1, dependency.Disposals);
     }
 
-    private static KafkaContext CreateScopedContext(IServiceProvider services, IKafkaProducer producer, string key)
+    private static KafkaContext CreateScopedContext(IServiceProvider services, IKafkaProducer producer, string key, CancellationToken cancellationToken = default)
     {
         var context = new KafkaContext(
             new ConsumeResult<byte[], byte[]>
@@ -320,7 +323,7 @@ public class KeyedProjectorMappingTests
                     Value = JsonSerializer.SerializeToUtf8Bytes(new ScopedProjectorEvent(2)),
                     Headers = []
                 }
-            }, producer, services, CancellationToken.None);
+            }, producer, services, cancellationToken);
         context.Headers.Set(AggregateHeaders.EventTypeHeaderName, nameof(ScopedProjectorEvent));
         return context;
     }

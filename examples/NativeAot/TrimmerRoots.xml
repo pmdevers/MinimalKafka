@@ -1,0 +1,5 @@
+<linker>
+  <assembly fullname="MinimalKafka">
+    <type fullname="MinimalKafka.Middleware.Diagnostics.ExceptionLoggerMiddleware" preserve="all" />
+  </assembly>
+</linker>

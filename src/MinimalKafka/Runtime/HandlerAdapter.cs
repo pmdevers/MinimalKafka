@@ -175,8 +175,8 @@ internal static class HandlerAdapter
             BindingKind.Services => context.RequestServices.GetService(type)
                 ?? throw new InvalidOperationException(
                     $"Service '{type.FullName}' required by handler parameter '{parameter.Name}' is not registered."),
-            BindingKind.Key => await ConvertKeyAsync(context, type, parameter).ConfigureAwait(false),
-            BindingKind.Value => await ConvertValueAsync(context, type, parameter).ConfigureAwait(false),
+            BindingKind.Key => await ConvertKeyAsync(context, type, parameter.Name).ConfigureAwait(false),
+            BindingKind.Value => await ConvertValueAsync(context, type, parameter.Name).ConfigureAwait(false),
             BindingKind.Header => ConvertHeader(context, binding.Header!, type, parameter),
             _ => throw new InvalidOperationException($"Unsupported binding kind '{binding.Kind}'."),
         };
@@ -187,7 +187,7 @@ internal static class HandlerAdapter
         var headerName = headerAttribute.Name ?? parameter.Name
             ?? throw new InvalidOperationException("Header-bound parameter must have a name.");
         var text = context.Headers.Get(headerName);
-        return ConvertText(text, type, parameter);
+        return ConvertText(text, type, parameter.Name);
     }
 
     private enum BindingKind
@@ -202,7 +202,7 @@ internal static class HandlerAdapter
 
     private readonly record struct BindingPlan(ParameterInfo Parameter, BindingKind Kind, FromHeaderAttribute? Header);
 
-    private static async Task<object?> ConvertValueAsync(KafkaContext context, Type type, ParameterInfo parameter)
+    internal static async Task<object?> ConvertValueAsync(KafkaContext context, Type type, string? parameterName)
     {
         var value = context.Value;
         if (value is null)
@@ -211,7 +211,7 @@ internal static class HandlerAdapter
             {
                 return null;
             }
-            throw new InvalidOperationException($"Kafka value is null for required handler parameter '{parameter.Name}'.");
+            throw new InvalidOperationException($"Kafka value is null for required handler parameter '{parameterName}'.");
         }
 
         if (type == typeof(byte[]))
@@ -230,10 +230,10 @@ internal static class HandlerAdapter
         return result
             ?? (IsNullable(type)
                 ? null
-                : throw new InvalidOperationException($"Kafka value deserialized to null for handler parameter '{parameter.Name}'."));
+                : throw new InvalidOperationException($"Kafka value deserialized to null for handler parameter '{parameterName}'."));
     }
 
-    private static async Task<object?> ConvertKeyAsync(KafkaContext context, Type type, ParameterInfo parameter)
+    internal static async Task<object?> ConvertKeyAsync(KafkaContext context, Type type, string? parameterName)
     {
         var value = context.Key;
         if (value is null)
@@ -242,7 +242,7 @@ internal static class HandlerAdapter
             {
                 return null;
             }
-            throw new InvalidOperationException($"Kafka value is null for required handler parameter '{parameter.Name}'.");
+            throw new InvalidOperationException($"Kafka value is null for required handler parameter '{parameterName}'.");
         }
 
         if (type == typeof(byte[]))
@@ -261,10 +261,10 @@ internal static class HandlerAdapter
         return result
             ?? (IsNullable(type)
                 ? null
-                : throw new InvalidOperationException($"Kafka value deserialized to null for handler parameter '{parameter.Name}'."));
+                : throw new InvalidOperationException($"Kafka value deserialized to null for handler parameter '{parameterName}'."));
     }
 
-    private static object? ConvertText(string? text, Type type, ParameterInfo parameter)
+    private static object? ConvertText(string? text, Type type, string? parameterName)
     {
         if (text is null)
         {
@@ -272,7 +272,7 @@ internal static class HandlerAdapter
             {
                 return null;
             }
-            throw new InvalidOperationException($"Kafka data is missing for required handler parameter '{parameter.Name}'.");
+            throw new InvalidOperationException($"Kafka data is missing for required handler parameter '{parameterName}'.");
         }
         var targetType = Nullable.GetUnderlyingType(type) ?? type;
         if (targetType == typeof(string))

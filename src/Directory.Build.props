@@ -8,6 +8,7 @@
 		<IsPackable>true</IsPackable>
 		<CompanyName>Pmdevers</CompanyName>
 		<ProjectName>MinimalKafka</ProjectName>
+		<InterceptorsNamespaces>$(InterceptorsNamespaces);MinimalKafka.Generated</InterceptorsNamespaces>
 
 		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
 		<GenerateSBOM>true</GenerateSBOM>
