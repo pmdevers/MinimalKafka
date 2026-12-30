@@ -165,9 +165,9 @@ PostgreSQL and Kafka do not share a transaction. If a database session is lost w
 The `examples/PostgreSQLExample` project demonstrates publishing counter events, processing them with a PostgreSQL-backed aggregate and outbox, and querying the persisted state. Start Kafka and PostgreSQL, then set the PostgreSQL connection string through `ConnectionStrings__KafkaStore` (for example, using an environment variable). The database user needs schema-creation permissions. Kafka defaults to `127.0.0.1:19092`; override `Kafka__Common__bootstrap.servers` if necessary. If automatic topic creation is disabled, create `postgres-counter-events`, `postgres-counter-states`, and `postgres-counter-errors` first.
 
 ```sh
-dotnet run --project examples/PostgreSQLExample -- --urls http://localhost:5055
-curl -X POST http://localhost:5055/counters/example/increments
-curl http://localhost:5055/counters/example
+dotnet run --project examples/PostgreSQLExample -- --urls http://localhost:5000
+curl -X POST http://localhost:5000/counters/example/increments
+curl http://localhost:5000/counters/example
 ```
 
 The POST returns once Kafka accepts the event; the GET may return 404 until the consumer processes it. Restart the application and query again to see the persisted state.

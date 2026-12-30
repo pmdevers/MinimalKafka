@@ -1,7 +1,7 @@
 @baseUrl = http://localhost:5000
 @counterId = example
 
-# Start the example with: dotnet run --project examples\PostgreSQLExample -- --urls http://localhost:5055
+# Start the example with: dotnet run --project examples\PostgreSQLExample -- --urls http://localhost:5000
 
 ### Increment the counter
 POST {{baseUrl}}/counters/{{counterId}}/increments
