@@ -106,16 +106,35 @@ An exhausted aggregate concurrency conflict or aggregate storage failure bypasse
 
 Aggregate readers use `LoadAsync`; implementations atomically save state and output with `CommitAsync`. Snapshots must include their actual input topic, partition, offset, and revision; do not infer checkpoints from legacy snapshots with missing metadata.
 
+#### RocksDB storage
+
+The `MinimalKafka.RocksDB` package provides local stream and aggregate/outbox storage:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithRocksDB(options => options.DataPath = "kafka-data"));
+```
+
+`WithRocksDB` registers both stores, replacing the previously registered stream factory and open-generic aggregate store. The aggregate database is stored in `.minimal-kafka-aggregates` under `DataPath`; preserve the entire directory across restarts. RocksDB exclusively locks each database path, so only one process can own it at a time. Dispatchers in that process coordinate per key/state type, but this is not a shared database for horizontally scaled instances. Separate paths do not share aggregate state or an outbox.
+
+Aggregate commits use a synchronized RocksDB write batch for the snapshot, checkpoints, and pending output. Keys and states use `System.Text.Json`; keys need a stable JSON representation. Aggregate stores are separated by key/state type, so changing type identities requires a data migration. Delivery is at least once, with the same downstream deduplication and revision requirements described above.
+
 #### PostgreSQL storage
 
 The `MinimalKafka.PostgreSQL` package uses EF Core and Npgsql for both stream storage and aggregate/outbox storage:
 
 ```csharp
 builder.Services.AddMinimalKafka(kafka =>
-    kafka.WithPostgreSQL(builder.Configuration.GetConnectionString("KafkaStore")!, "my-service"));
+    kafka.WithPostgreSQL(options =>
+    {
+        options.ConnectionString = builder.Configuration.GetConnectionString("KafkaStore")!;
+        options.StoreNamespace = "my-service";
+    }));
 ```
 
 `WithPostgreSQL` automatically initializes its `minimal_kafka` schema at startup; the configured database user needs permission to create the schema, tables, and indexes. Schema version 1 is tracked in the database; an unsupported version causes startup to fail. The optional store namespace separates different applications sharing a database and must remain stable across restarts.
+
+PostgreSQL uses `IOptions<PostgreSqlOptions>` and validates the connection string and namespace at startup. The provider captures these settings when initialized; changing them requires restarting the application. The previous string-based `WithPostgreSQL` overload has been removed.
 
 The initializer does not migrate existing tables. Databases created by earlier development versions with the old aggregate schema need to be recreated before use.
 
@@ -133,10 +152,11 @@ curl http://localhost:5055/counters/example
 
 The POST returns once Kafka accepts the event; the GET may return 404 until the consumer processes it. Restart the application and query again to see the persisted state.
 
-PostgreSQL integration tests run when `MINIMAL_KAFKA_POSTGRES_TEST_CONNECTION` contains a connection string for a disposable test database:
+PostgreSQL integration tests use Testcontainers to start a disposable PostgreSQL container with durable write settings enabled. A running Docker-compatible container engine is required; the tests fail if it is unavailable. The options-only tests can run without a container:
 
 ```sh
 dotnet test test/MinimalKafka.PostgreSQL.Tests/MinimalKafka.PostgreSQL.Tests.csproj -c Release
+dotnet test test/MinimalKafka.PostgreSQL.Tests/MinimalKafka.PostgreSQL.Tests.csproj -c Release --filter FullyQualifiedName~PostgreSQLOptionsTests
 ```
 
 An `Apply` handler may take the key as its first parameter, as in `Apply(string key, User? current, UserCreated @event)`. Two-parameter handlers remain supported. The state-only `IAggregateProjector<TState>` and `[AggregateProjector<TState>]` APIs have been removed; specify both key and state types when migrating.

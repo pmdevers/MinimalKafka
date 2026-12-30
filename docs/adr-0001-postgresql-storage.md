@@ -1,4 +1,4 @@
-# ADR 0001: PostgreSQL as the only database provider for now
+# ADR 0001: PostgreSQL as the only relational EF Core provider for now
 
 - **Status:** Accepted
 - **Date:** 2026-12-30
@@ -6,7 +6,8 @@
 ## Context
 
 `MinimalKafka.PostgreSQL` uses EF Core and Npgsql to provide stream storage and
-aggregate/outbox storage. The aggregate store must atomically compare revisions
+aggregate/outbox storage. `MinimalKafka.RocksDB` is a separate, non-EF Core
+local storage implementation. The aggregate store must atomically compare revisions
 and persist state, checkpoints, and output; return pending output in commit
 order; and coordinate dispatch across application instances. See
 [`IAggregateStore`](../src/MinimalKafka/Stream/Aggregate/IAggregateStore.cs).
@@ -17,10 +18,11 @@ would not make the implementation portable or preserve its guarantees.
 
 ## Decision
 
-Keep PostgreSQL as the only supported database provider for now. Do not introduce
-a generic EF Core storage layer until another provider is needed.
+Keep PostgreSQL as the only supported relational EF Core provider for now. Do
+not introduce a generic EF Core storage layer until another relational provider
+is needed. This decision does not exclude RocksDB or other non-EF Core stores.
 
-When a second provider is needed, extract the reusable relational EF Core
+When a second relational EF Core provider is needed, extract the reusable relational EF Core
 implementation and add explicit provider-specific adapters, with PostgreSQL as
 the first adapter. Support only providers whose required behavior has been
 implemented and verified; accepting an EF Core options callback alone does not
@@ -28,8 +30,9 @@ make arbitrary providers supported.
 
 ## Consequences
 
-- The current implementation stays simple and can use PostgreSQL features
-  directly, but applications needing another database must wait for a provider.
+- The current EF Core implementation stays simple and can use PostgreSQL
+  features directly, but applications needing another relational EF Core
+  database must wait for a provider.
 - A future extraction will require design and testing work. It should preserve
   existing PostgreSQL behavior and assess compatibility with existing data and
   callers before changing the schema or public API.

@@ -11,24 +11,26 @@ using System.Text.Json;
 
 namespace MinimalKafka.PostgreSQL.Tests;
 
-public sealed class PostgreSQLStoreTests
+public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) : IClassFixture<PostgreSqlContainerFixture>
 {
     [Fact]
-    public void WithPostgreSQL_RegistersStreamAndAggregateStores()
+    public async Task TestDatabase_UsesDurableWriteSettings()
     {
-        var services = new ServiceCollection().AddLogging();
-        services.AddMinimalKafka(builder => builder.WithPostgreSQL("Host=localhost;Database=unused;Username=unused"));
-        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        using var scope = provider.CreateScope();
-
-        Assert.NotNull(provider.GetRequiredService<IKafkaStoreFactory>());
-        Assert.Single(scope.ServiceProvider.GetServices<IAggregateStore<string, State>>());
+        await using var connection = new NpgsqlConnection(container.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT current_setting('fsync'), current_setting('full_page_writes'), current_setting('synchronous_commit')", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal("on", reader.GetString(0));
+        Assert.Equal("on", reader.GetString(1));
+        Assert.Equal("on", reader.GetString(2));
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task StartupAndStreamStore_InitializeAndIsolateTopicsAndNamespaces()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         await using var other = test.CreateProvider(test.StoreNamespace + "-other");
         await Task.WhenAll(
             DatabaseFixture.StartInitializerAsync(test.Provider),
@@ -53,10 +55,10 @@ public sealed class PostgreSQLStoreTests
         Assert.Equal("second", Encoding.UTF8.GetString(items[0]));
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task AggregateStore_PersistsIsolatedSnapshotAndOutboxAcrossProviders()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         using var scope = test.Provider.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
         var (snapshot, output) = Transition(1, 5);
@@ -74,10 +76,10 @@ public sealed class PostgreSQLStoreTests
         Assert.Equal(output.Id, (await recovered.GetPendingAsync(CancellationToken.None))!.Id);
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task AggregateStore_ConflictAndOutboxFailureDoNotWriteState()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         using var scope = test.Provider.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
         var (first, output) = Transition(1, 5);
@@ -95,10 +97,10 @@ public sealed class PostgreSQLStoreTests
         Assert.Null(await store.GetPendingAsync(CancellationToken.None));
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task AggregateStore_ConcurrentWritersHaveOneWinner()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         using var firstScope = test.Provider.CreateScope();
         using var secondScope = test.Provider.CreateScope();
         var first = firstScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
@@ -127,10 +129,10 @@ public sealed class PostgreSQLStoreTests
         Assert.Null(await first.GetPendingAsync(CancellationToken.None));
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task AggregateStore_DispatchLeaseExcludesOtherConnections()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         using var firstScope = test.Provider.CreateScope();
         using var secondScope = test.Provider.CreateScope();
         var first = firstScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
@@ -146,10 +148,10 @@ public sealed class PostgreSQLStoreTests
         await using var secondLease = await second.AcquireDispatchLeaseAsync(retryTimeout.Token);
     }
 
-    [PostgreSqlFact]
+    [Fact]
     public async Task AggregateProcessor_EnqueuesAndHostedDispatcherPublishes()
     {
-        await using var test = await DatabaseFixture.CreateAsync();
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
         using var scope = test.Provider.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
         var producer = test.Provider.GetRequiredService<IKafkaProducer>();
@@ -227,9 +229,8 @@ public sealed class PostgreSQLStoreTests
         public string StoreNamespace { get; } = storeNamespace;
         public ServiceProvider Provider { get; } = provider;
 
-        public static async Task<DatabaseFixture> CreateAsync()
+        public static async Task<DatabaseFixture> CreateAsync(string connectionString)
         {
-            var connectionString = Environment.GetEnvironmentVariable(PostgreSqlFactAttribute.ConnectionVariable)!;
             var storeNamespace = "test-" + Guid.NewGuid().ToString("N");
             var fixture = new DatabaseFixture(connectionString, storeNamespace, CreateProvider(connectionString, storeNamespace));
             await StartInitializerAsync(fixture.Provider);
@@ -241,7 +242,11 @@ public sealed class PostgreSQLStoreTests
         private static ServiceProvider CreateProvider(string connectionString, string storeNamespace)
         {
             var services = new ServiceCollection().AddLogging();
-            services.AddMinimalKafka(builder => builder.WithPostgreSQL(connectionString, storeNamespace));
+            services.AddMinimalKafka(builder => builder.WithPostgreSQL(options =>
+            {
+                options.ConnectionString = connectionString;
+                options.StoreNamespace = storeNamespace;
+            }));
             services.AddSingleton<IKafkaProducer>(Substitute.For<IKafkaProducer>());
             services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -265,19 +270,6 @@ public sealed class PostgreSQLStoreTests
             command.Parameters.AddWithValue("namespace", StoreNamespace);
             command.Parameters.AddWithValue("other", StoreNamespace + "-other");
             await command.ExecuteNonQueryAsync();
-        }
-    }
-}
-
-public sealed class PostgreSqlFactAttribute : FactAttribute
-{
-    public const string ConnectionVariable = "MINIMAL_KAFKA_POSTGRES_TEST_CONNECTION";
-
-    public PostgreSqlFactAttribute()
-    {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionVariable)))
-        {
-            Skip = $"Set {ConnectionVariable} to run PostgreSQL integration tests.";
         }
     }
 }

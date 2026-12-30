@@ -4,11 +4,14 @@ using MinimalKafka.Stream.Aggregate;
 using PostgreSQLExample;
 
 var builder = WebApplication.CreateBuilder(args);
-var connectionString = builder.Configuration.GetConnectionString("KafkaStore")
-    ?? throw new InvalidOperationException("Set ConnectionStrings:KafkaStore to a PostgreSQL connection string.");
 
 builder.Services.AddMinimalKafka(kafka =>
-    kafka.WithPostgreSQL(connectionString, "postgresql-counter-example"));
+    kafka.WithPostgreSQL(options =>
+    {
+        options.ConnectionString = builder.Configuration.GetConnectionString("KafkaStore")
+            ?? throw new InvalidOperationException("Set ConnectionStrings:KafkaStore to a PostgreSQL connection string.");
+        options.StoreNamespace = "postgresql-counter-example";
+    }));
 
 var app = builder.Build();
 
