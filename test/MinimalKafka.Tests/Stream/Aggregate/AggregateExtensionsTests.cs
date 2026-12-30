@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
 using MinimalKafka.Stream.Aggregate;
@@ -162,6 +163,78 @@ public class AggregateExtensionsTests
         {
             await dispatcher.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task WithTransform_PublishesMappedStateAndKeepsStoredState()
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var source = new AggregatePartition("events", 0);
+        var message = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "state", "key", 3, 1, null, source, 5);
+        await store.CommitAsync("key",
+            new AggregateSnapshot<int>(3, 1, new Dictionary<AggregatePartition, long> { [source] = 5 }),
+            null, message, CancellationToken.None);
+        var producer = Substitute.For<IKafkaProducer>();
+        var services = new ServiceCollection().AddLogging();
+        services.AddMinimalKafka();
+        services.AddSingleton<IKafkaProducer>(producer);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        app.MapProjector<string, int, CountingProjector>(options =>
+        {
+            options.EventsTopic = "events";
+            options.StateTopic = "state";
+            options.ErrorTopic = "errors";
+        }).WithTransform((int count) => $"count: {count}");
+
+        var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
+        Assert.True(await dispatcher.DispatchOnceAsync(CancellationToken.None));
+
+        await producer.Received(1).ProduceAsync("state", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
+        Assert.Equal(3, (await store.LoadAsync("key", CancellationToken.None))!.State);
+    }
+
+    [Fact]
+    public void WithTransform_ShouldRejectWrongStateTypeAndSecondTransform()
+    {
+        using var provider = CreateProvider();
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var builder = app.MapProjector<CountingProjector>();
+
+        Assert.Throws<InvalidOperationException>(() => builder.WithTransform((string state) => state));
+        builder.WithTransform((int count) => count);
+        Assert.Throws<InvalidOperationException>(() => builder.WithTransform((int count) => count));
+    }
+
+    [Fact]
+    public void WithTransform_CanBeFollowedByDeadLetterAndRetry()
+    {
+        using var provider = CreateProvider();
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+
+        app.MapProjector<CountingProjector>()
+            .WithTransform((int count) => $"count: {count}")
+            .WithDeadLetter()
+            .WithRetry();
+
+        Assert.Equal(2, provider.GetRequiredService<TopicRegistry>().Topics["events"].Middleware.Count);
+    }
+
+    private sealed class CountingProjector : IAggregateProjector<string, int>, IAggregateProjectorMapping
+    {
+        static ProjectorBuilder IAggregateProjectorMapping.MapProjector(
+            IApplicationBuilder builder, Action<AggregateProcessorOptions>? config) =>
+            builder.MapProjector<string, int, CountingProjector>(options =>
+            {
+                options.EventsTopic = "events";
+                options.StateTopic = "state";
+                options.ErrorTopic = "errors";
+            });
+
+        public Task<ApplyResults<int>> ApplyAsync(
+            KafkaContext context, string key, int current, CancellationToken cancellationToken) =>
+            Task.FromResult(ApplyResults<int>.Ok(current + 1));
     }
 
     private static ServiceProvider CreateProvider()

@@ -29,8 +29,8 @@ public static class AggregateExtensions
         /// <summary>Maps a generated keyed projector to its configured event topic.</summary>
         /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
         /// <param name="config">Configures the required event, state, and error topics.</param>
-        /// <returns>A topic builder for the projector's event topic.</returns>
-        public TopicBuilder MapProjector<TProjector>(Action<AggregateProcessorOptions>? config = default)
+        /// <returns>A projector builder for the projector's event topic.</returns>
+        public ProjectorBuilder MapProjector<TProjector>(Action<AggregateProcessorOptions>? config = default)
             where TProjector : IAggregateProjectorMapping
         {
             return TProjector.MapProjector(builder, config);
@@ -41,8 +41,8 @@ public static class AggregateExtensions
         /// <typeparam name="TState">The aggregate state type.</typeparam>
         /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
         /// <param name="config">Configures the required event, state, and error topics.</param>
-        /// <returns>A topic builder for the projector's event topic.</returns>
-        public TopicBuilder MapProjector<TKey, TState, TProjector>(Action<AggregateProcessorOptions>? config = default)
+        /// <returns>A projector builder for the projector's event topic.</returns>
+        public ProjectorBuilder MapProjector<TKey, TState, TProjector>(Action<AggregateProcessorOptions>? config = default)
             where TKey : notnull
             where TState : notnull
             where TProjector : class, IAggregateProjector<TKey, TState>
@@ -75,7 +75,8 @@ public static class AggregateExtensions
             });
             builder.ApplicationServices.GetRequiredService<AggregateOutboxRegistry>()
                 .Add(new AggregateOutboxRegistration<TKey, TState>());
-            return topic;
+            return new ProjectorBuilder(
+                topic.Registration, typeof(TKey), typeof(TState), options.StateTopic, builder.ApplicationServices);
         }
     }
 }

@@ -96,7 +96,27 @@ app.MapProjector<UserProjector>(config =>
 });
 ```
 
-All three topic names are required. Mapping a projector automatically enables outbox dispatch for its key/state type pair. For a store without a mapped projector, `AddAggregateOutbox<TKey, TState>()` can explicitly enable dispatch. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
+All three topic names are required.
+
+To publish something other than the stored aggregate to the state topic, add `WithTransform`:
+
+```csharp
+app.MapProjector<UserProjector>(config =>
+{
+    config.EventsTopic = "user-events";
+    config.StateTopic = "users";
+    config.ErrorTopic = "users-errors";
+})
+.WithTransform((User user) => new UserSummary(user.UserId, user.Name))
+.WithDeadLetter()
+.WithRetry();
+```
+
+`WithDeadLetter` and `WithRetry` (from `MinimalKafka.Middleware.Resilience`) apply to consuming events, not to publishing the state output.
+
+The store keeps the full `User`; only the published value changes. Call `WithTransform` directly after `MapProjector`, because other topic methods return a plain `TopicBuilder`. The lambda parameter type must be the projector's state type, and a state topic accepts one transform per key/state type. The transform runs when the output is published, so it can run more than once and should have no side effects. If it throws or returns `null`, publishing is retried and later outputs in the same store wait.
+
+Mapping a projector automatically enables outbox dispatch for its key/state type pair. For a store without a mapped projector, `AddAggregateOutbox<TKey, TState>()` can explicitly enable dispatch. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
 
 `IAggregateStore` is a contract. A production store must atomically compare the snapshot revision and persist the state, checkpoints, and pending message, return isolated copies, retain pending output across restarts, and coordinate its dispatch lease across all instances sharing that store. A lease is held during publication and acknowledgement, but a lost connection can release it while a publish is still in flight. The example in-memory implementation is **not durable**, only coordinates within one process, and copies keys and states with JSON serialization. Keys must have stable equality and hash codes while stored. Process each input topic partition in offset order; ordering between different partitions is not defined. Projector `Apply` methods can be retried on conflicts and must not perform non-idempotent external side effects.
 

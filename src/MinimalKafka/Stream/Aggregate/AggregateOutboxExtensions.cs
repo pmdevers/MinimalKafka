@@ -52,6 +52,21 @@ internal sealed class AggregateOutboxRegistry
     private readonly ConcurrentDictionary<(Type Key, Type State), byte> _stores = new();
     private readonly Channel<IAggregateOutboxRegistration> _registrations = Channel.CreateUnbounded<IAggregateOutboxRegistration>(
         new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+    private readonly ConcurrentDictionary<(Type Key, Type State, string Topic), object> _transforms = new();
+
+    public void AddTransform<TState, TOutput>(Type keyType, string topic, Func<TState, TOutput> transform)
+        where TOutput : notnull
+    {
+        if (!_transforms.TryAdd((keyType, typeof(TState), topic), new StateTransform<TState, TOutput>(transform)))
+        {
+            throw new InvalidOperationException($"A transform is already registered for state topic '{topic}'.");
+        }
+    }
+
+    public IStateTransform<TState>? FindTransform<TState>(Type keyType, string topic) =>
+        _transforms.TryGetValue((keyType, typeof(TState), topic), out var transform)
+            ? (IStateTransform<TState>)transform
+            : null;
 
     public void Add(IAggregateOutboxRegistration registration)
     {
@@ -63,6 +78,20 @@ internal sealed class AggregateOutboxRegistry
 
     public IAsyncEnumerable<IAggregateOutboxRegistration> ReadAllAsync(CancellationToken cancellationToken) =>
         _registrations.Reader.ReadAllAsync(cancellationToken);
+}
+
+// Publishing is generic so the key and the mapped value are serialized by their own types instead of object.
+internal interface IStateTransform<in TState>
+{
+    Task PublishAsync<TKey>(IKafkaProducer producer, string topic, TKey key, TState state,
+        KafkaHeaders headers, CancellationToken cancellationToken);
+}
+
+internal sealed class StateTransform<TState, TOutput>(Func<TState, TOutput> transform) : IStateTransform<TState>
+{
+    public Task PublishAsync<TKey>(IKafkaProducer producer, string topic, TKey key, TState state,
+        KafkaHeaders headers, CancellationToken cancellationToken) =>
+        producer.ProduceAsync(topic, key, transform(state), headers, cancellationToken: cancellationToken);
 }
 
 internal sealed class AggregateOutboxDispatcher(
@@ -129,7 +158,8 @@ internal sealed class AggregateOutboxDispatcher(
 internal sealed class AggregateOutboxDispatcher<TKey, TState>(
     IServiceScopeFactory scopeFactory,
     IKafkaProducer producer,
-    ILogger<AggregateOutboxDispatcher<TKey, TState>> logger)
+    ILogger<AggregateOutboxDispatcher<TKey, TState>> logger,
+    AggregateOutboxRegistry? registry = null)
     where TKey : notnull
 {
     internal async Task RunAsync(CancellationToken stoppingToken)
@@ -174,8 +204,17 @@ internal sealed class AggregateOutboxDispatcher<TKey, TState>(
             headers.Set("x-correlation-id", message.CorrelationId);
         }
 
-        await producer.ProduceAsync(message.Topic, message.Key, message.State, headers,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var transform = registry?.FindTransform<TState>(typeof(TKey), message.Topic);
+        if (transform is null)
+        {
+            await producer.ProduceAsync(message.Topic, message.Key, message.State, headers,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await transform.PublishAsync(producer, message.Topic, message.Key, message.State, headers, cancellationToken)
+                .ConfigureAwait(false);
+        }
         await store.CompleteAsync(message.Id, cancellationToken).ConfigureAwait(false);
         return true;
     }
