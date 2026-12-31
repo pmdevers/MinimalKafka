@@ -6,17 +6,17 @@ namespace Examples.Features.Aggregates;
 
 public static class ChangeUsername
 {
-    public const string Route = "/users/{userId}/change-username";
+    public const string Route = "/users/{id}/change-username";
 
     public record ChangeUsernameRequest([Required] string NewUsername);
 
     public static async Task<IResult> HandleAsync(
         [FromServices] IKafkaProducer producer,
-        [FromRoute] string userId,
+        [FromRoute] Guid id,
         [FromBody] ChangeUsernameRequest request
         )
     {
-        await producer.ProduceAsync(UserProjector.EventsTopic, userId, new UserNameChanged(request.NewUsername));
+        await producer.ProduceAsync(UserProjector.EventsTopic, id, new UserNameChanged(request.NewUsername));
         return Results.Accepted();
     }
 }

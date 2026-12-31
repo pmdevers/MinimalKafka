@@ -14,8 +14,8 @@ public static class InfrastructureExtensions
 
             if (builder.Environment.IsDevelopment())
             {
-                services.AddSingleton<InMemoryAggregateStore<string, User>>();
-                services.AddSingleton<IAggregateStore<string, User>>(sp => sp.GetRequiredService<InMemoryAggregateStore<string, User>>());
+                services.AddSingleton<InMemoryAggregateStore<Guid, User>>();
+                services.AddSingleton<IAggregateStore<Guid, User>>(sp => sp.GetRequiredService<InMemoryAggregateStore<Guid, User>>());
             }
             else
             {

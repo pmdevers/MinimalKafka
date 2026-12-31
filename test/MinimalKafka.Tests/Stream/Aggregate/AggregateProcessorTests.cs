@@ -4,9 +4,9 @@ using Examples.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Producing;
 using MinimalKafka.Serialization;
-using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Stream.Aggregate;
 using System.Text.Json;
 
@@ -138,7 +138,7 @@ public class AggregateProcessorTests
     {
         var store = new InMemoryAggregateStore<string, User>();
         var source = new AggregatePartition("events", 0);
-        var initial = new User { UserId = "key", Name = "original" };
+        var initial = new User { Id = Guid.NewGuid(), Email = "key", Name = "original" };
         var snapshot = new AggregateSnapshot<User>(initial, 1, new Dictionary<AggregatePartition, long> { [source] = 5 });
         var output = new AggregateOutboxMessage<string, User>(Guid.NewGuid(), "state", "key", initial, 1, null, source, 5);
         await store.CommitAsync("key", snapshot, null, output, CancellationToken.None);

@@ -16,12 +16,12 @@ public class KeyedProjectorMappingTests
     [Fact]
     public async Task MapProjector_UsesSelectedProjectorAndTypedStore()
     {
-        var store = Substitute.For<IAggregateStore<string, ExampleUser>>();
+        var store = Substitute.For<IAggregateStore<Guid, ExampleUser>>();
         var producer = Substitute.For<IKafkaProducer>();
         var services = new ServiceCollection();
         services.AddMinimalKafka();
-        services.AddSingleton<IAggregateStore<string, ExampleUser>>(store);
-        services.AddSingleton(Substitute.For<IAggregateProjector<string, ExampleUser>>());
+        services.AddSingleton<IAggregateStore<Guid, ExampleUser>>(store);
+        services.AddSingleton(Substitute.For<IAggregateProjector<Guid, ExampleUser>>());
         using var provider = services.BuildServiceProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
         var configureCount = 0;
@@ -40,8 +40,8 @@ public class KeyedProjectorMappingTests
                 Offset = new Offset(7),
                 Message = new Message<byte[], byte[]>
                 {
-                    Key = "user-1"u8.ToArray(),
-                    Value = JsonSerializer.SerializeToUtf8Bytes(new ExampleUserCreated("Pat")),
+                    Key = "\"550e8400-e29b-41d4-a716-446655440000\""u8.ToArray(),
+                    Value = JsonSerializer.SerializeToUtf8Bytes(new ExampleUserCreated("Pat", "user-1")),
                     Headers = []
                 }
             }, producer, provider, CancellationToken.None);
@@ -50,9 +50,10 @@ public class KeyedProjectorMappingTests
         await provider.GetRequiredService<TopicRegistry>().Topics["input-events"].Handler(context);
 
         Assert.Equal(1, configureCount);
-        await store.Received(1).CommitAsync("user-1",
-            Arg.Is<AggregateSnapshot<ExampleUser>>(s => s.State.UserId == "user-1" && s.State.Name == "Pat"),
-            null, Arg.Is<AggregateOutboxMessage<string, ExampleUser>>(m => m.Topic == "output-state" && m.Offset == 7), CancellationToken.None);
+        await store.Received(1).CommitAsync(Guid.Parse("550e8400-e29b-41d4-a716-446655440000"),
+            Arg.Is<AggregateSnapshot<ExampleUser>>(s => s.State.Id == Guid.Parse("550e8400-e29b-41d4-a716-446655440000") &&
+                s.State.Email == "user-1" && s.State.Name == "Pat"),
+            null, Arg.Is<AggregateOutboxMessage<Guid, ExampleUser>>(m => m.Topic == "output-state" && m.Offset == 7), CancellationToken.None);
     }
 
     [Theory]
@@ -362,7 +363,11 @@ public partial class ScopedDependencyProjector(ScopedProjectorDependency depende
     public ApplyResults<int> Apply(int current, ScopedProjectorEvent value) =>
         ApplyResults<int>.Ok(current + value.Amount + dependency.Increment);
 
-    public void Dispose() => dependency.Disposals++;
+    public void Dispose()
+    {
+        dependency.Disposals++;
+        GC.SuppressFinalize(this);
+    }
 }
 
 public sealed record ScopedProjectorEvent(int Amount);
