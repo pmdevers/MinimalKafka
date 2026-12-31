@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MinimalKafka.PostgreSQL.Models;
 using MinimalKafka.Stream.Aggregate;
 using Npgsql;
 using System.Text.Json;
