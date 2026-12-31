@@ -15,7 +15,8 @@ public static class AggregateOutboxExtensions
     /// Adds outbox dispatch for a registered <see cref="IAggregateStore{TKey, TState}"/>.
     /// </summary>
     /// <remarks>Projector mappings register dispatch automatically. This method also supports stores
-    /// whose pending output must be dispatched without a mapped projector.</remarks>
+    /// whose pending output must be dispatched without a mapped projector. In a host, dispatch begins once the
+    /// application has started.</remarks>
     public static IServiceCollection AddAggregateOutbox<TKey, TState>(this IServiceCollection services)
         where TKey : notnull
     {
@@ -98,7 +99,8 @@ internal sealed class AggregateOutboxDispatcher(
     AggregateOutboxRegistry registry,
     IEnumerable<IAggregateOutboxRegistration> explicitRegistrations,
     IServiceProvider services,
-    ILogger<AggregateOutboxDispatcher> logger) : BackgroundService
+    ILogger<AggregateOutboxDispatcher> logger,
+    IHostApplicationLifetime? lifetime = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -110,6 +112,13 @@ internal sealed class AggregateOutboxDispatcher(
         var workers = new List<Task>();
         try
         {
+            // Startup.Configure can run after this service has started. Publishing before the application has
+            // started could miss a transform that is chained to a projector mapping.
+            if (lifetime is not null)
+            {
+                await WaitForStartAsync(lifetime.ApplicationStarted, stoppingToken).ConfigureAwait(false);
+            }
+
             await foreach (var registration in registry.ReadAllAsync(stoppingToken).ConfigureAwait(false))
             {
                 workers.Add(RunWorkerAsync(registration, stoppingToken));
@@ -123,6 +132,13 @@ internal sealed class AggregateOutboxDispatcher(
         {
             await Task.WhenAll(workers).ConfigureAwait(false);
         }
+    }
+
+    private static async Task WaitForStartAsync(CancellationToken applicationStarted, CancellationToken stoppingToken)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = applicationStarted.Register(() => started.TrySetResult());
+        await started.Task.WaitAsync(stoppingToken).ConfigureAwait(false);
     }
 
     private async Task RunWorkerAsync(IAggregateOutboxRegistration registration, CancellationToken stoppingToken)

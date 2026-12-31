@@ -76,13 +76,13 @@ public static class FeatureExtentions
                     config.StateTopic = UserProjector.StateTopic;
                     config.ErrorTopic = UserProjector.ErrorTopic;
                 })
-                .WithTransform((User user) => new UserProfile(user.Id, user.Name, user.Email));
+                .WithTransform((User user) => new { user.Id, user.Name, user.Email });
 
             return app;
         }
     }
 }
-public record UserProfile(Guid Id, string Name, string Email);
+
 public static class GetToken
 {
     public static IResult Handle(

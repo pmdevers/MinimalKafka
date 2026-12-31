@@ -196,6 +196,56 @@ public class AggregateExtensionsTests
     }
 
     [Fact]
+    public async Task WithTransform_AppliesWhenDispatcherStartsBeforeMapping()
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var source = new AggregatePartition("events", 0);
+        var message = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "state", "key", 3, 1, null, source, 5);
+        await store.CommitAsync("key",
+            new AggregateSnapshot<int>(3, 1, new Dictionary<AggregatePartition, long> { [source] = 5 }),
+            null, message, CancellationToken.None);
+        var producer = Substitute.For<IKafkaProducer>();
+        var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        producer.ProduceAsync("state", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                published.TrySetResult(true);
+                return Task.FromResult(new DeliveryResult<byte[], byte[]>());
+            });
+        using var applicationStarted = new CancellationTokenSource();
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        lifetime.ApplicationStarted.Returns(applicationStarted.Token);
+        var services = new ServiceCollection().AddLogging();
+        services.AddMinimalKafka();
+        services.AddSingleton(lifetime);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton<IKafkaProducer>(producer);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var dispatcher = provider.GetServices<IHostedService>().OfType<AggregateOutboxDispatcher>().Single();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            await dispatcher.StartAsync(timeout.Token);
+            IApplicationBuilder app = new ApplicationBuilder(provider);
+            var builder = app.MapProjector<CountingProjector>();
+            await Task.Delay(200, timeout.Token);
+            Assert.Empty(producer.ReceivedCalls());
+
+            builder.WithTransform((int count) => $"count: {count}");
+            await applicationStarted.CancelAsync();
+
+            await published.Task.WaitAsync(timeout.Token);
+            Assert.Single(producer.ReceivedCalls());
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public void WithTransform_ShouldRejectWrongStateTypeAndSecondTransform()
     {
         using var provider = CreateProvider();
