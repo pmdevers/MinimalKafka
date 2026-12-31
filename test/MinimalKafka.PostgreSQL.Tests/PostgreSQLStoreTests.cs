@@ -56,6 +56,48 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
     }
 
     [Fact]
+    public async Task AggregateStore_CommitsSynchronouslyWhenSessionDefaultIsOff()
+    {
+        var connectionString = new NpgsqlConnectionStringBuilder(container.ConnectionString)
+        {
+            Options = "-c synchronous_commit=off"
+        }.ConnectionString;
+        await using var test = await DatabaseFixture.CreateAsync(connectionString);
+        var trigger = "require_sync_" + Guid.NewGuid().ToString("N");
+        await using var connection = new NpgsqlConnection(container.ConnectionString);
+        await connection.OpenAsync();
+        await using var create = new NpgsqlCommand($"""
+            CREATE FUNCTION minimal_kafka.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF current_setting('synchronous_commit') <> 'on' THEN
+                    RAISE EXCEPTION 'synchronous_commit is off';
+                END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER {trigger} BEFORE INSERT ON minimal_kafka.outbox FOR EACH ROW
+                WHEN (strpos(NEW.store_id, '{test.StoreNamespace}') > 0)
+                EXECUTE FUNCTION minimal_kafka.{trigger}();
+            """, connection);
+        await create.ExecuteNonQueryAsync();
+        try
+        {
+            using var scope = test.Provider.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+            var (snapshot, output) = Transition(1, 5);
+
+            await store.CommitAsync("key", snapshot, null, output, CancellationToken.None);
+
+            Assert.Equal(output.Id, (await store.GetPendingAsync(CancellationToken.None))!.Id);
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand(
+                $"DROP TRIGGER {trigger} ON minimal_kafka.outbox; DROP FUNCTION minimal_kafka.{trigger}();", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task AggregateStore_PersistsIsolatedSnapshotAndOutboxAcrossProviders()
     {
         await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);

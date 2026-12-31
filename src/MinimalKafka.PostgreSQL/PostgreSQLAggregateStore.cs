@@ -57,6 +57,11 @@ internal sealed class PostgreSqlAggregateStore<TKey, TState>(
         await initializer.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        // The input offset advances after this commit, so it must not be acknowledged before it is durable.
+        // remote_apply is stronger than on and is kept.
+        await context.Database.ExecuteSqlRawAsync(
+            "SELECT set_config('synchronous_commit', 'on', true) WHERE current_setting('synchronous_commit') <> 'remote_apply'",
+            cancellationToken).ConfigureAwait(false);
         var lockName = "minimal-kafka:commit:" + _storeId;
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({lockName}, 0))", cancellationToken).ConfigureAwait(false);

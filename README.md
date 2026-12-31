@@ -162,6 +162,18 @@ Keys and states are persisted with `System.Text.Json`; keys must have a stable J
 
 PostgreSQL and Kafka do not share a transaction. If a database session is lost while a Kafka publish is in flight, its advisory lock may be released before that publish finishes. Downstream consumers requiring ordered state must reject stale `x-aggregate-revision` values and deduplicate `x-aggregate-outbox-id`, as described above.
 
+##### Required server settings
+
+The input offset advances once an aggregate commit is acknowledged, so the commit must survive a database crash:
+
+| Setting | Required | How it is applied |
+| --- | --- | --- |
+| `fsync` | `on` | Server configuration (`postgresql.conf`); the provider cannot set it. |
+| `full_page_writes` | `on` | Server configuration (`postgresql.conf`); the provider cannot set it. |
+| `synchronous_commit` | `on` or `remote_apply` | Aggregate commits set `on` for their own transaction and keep `remote_apply`, whatever the server, role, database, or connection default is. |
+
+`fsync` and `full_page_writes` are PostgreSQL's defaults; the provider does not check them. Stream store writes use the configured `synchronous_commit`, so leave it `on` if they must be durable too. Surviving failover to a standby also requires synchronous replication (`synchronous_standby_names`).
+
 The `examples/PostgreSQLExample` project demonstrates publishing counter events, processing them with a PostgreSQL-backed aggregate and outbox, and querying the persisted state. Start Kafka and PostgreSQL, then set the PostgreSQL connection string through `ConnectionStrings__KafkaStore` (for example, using an environment variable). The database user needs schema-creation permissions. Kafka defaults to `127.0.0.1:19092`; override `Kafka__Common__bootstrap.servers` if necessary. If automatic topic creation is disabled, create `postgres-counter-events`, `postgres-counter-states`, and `postgres-counter-errors` first.
 
 ```sh
