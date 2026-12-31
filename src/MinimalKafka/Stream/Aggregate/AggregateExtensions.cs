@@ -55,10 +55,21 @@ public static class AggregateExtensions
 
             var topic = builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
             {
+                // Resolved before the projector, which may depend on the store, so that a failure bypasses dead-lettering.
+                IAggregateStore<TKey, TState> store;
+                try
+                {
+                    store = context.RequestServices.GetRequiredService<IAggregateStore<TKey, TState>>();
+                }
+                catch (Exception exception) when (!(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    throw new AggregateStorageException("Failed to resolve the aggregate store.", exception);
+                }
+
                 var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
                 try
                 {
-                    var processor = ActivatorUtilities.CreateInstance<AggregateProcessor<TKey, TState>>(context.RequestServices, options, projector);
+                    var processor = new AggregateProcessor<TKey, TState>(store, projector, options);
                     await processor.ProcessAsync(context, key, cancellationToken).ConfigureAwait(false);
                 }
                 finally

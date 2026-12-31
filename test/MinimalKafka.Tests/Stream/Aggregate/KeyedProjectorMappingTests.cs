@@ -286,6 +286,10 @@ public class KeyedProjectorMappingTests
         var services = new ServiceCollection();
         services.AddMinimalKafka();
         services.AddScoped<ScopedProjectorDependency>();
+        var store = Substitute.For<IAggregateStore<string, int>>();
+        store.LoadAsync("first", CancellationToken.None)
+            .Returns(Task.FromException<AggregateSnapshot<int>?>(new IOException("store unavailable")));
+        services.AddSingleton(store);
         if (registered)
         {
             services.AddScoped<ScopedDependencyProjector>(_ => throw new InvalidOperationException("Registered projector must not be resolved."));
@@ -302,12 +306,33 @@ public class KeyedProjectorMappingTests
         var dependency = scope.ServiceProvider.GetRequiredService<ScopedProjectorDependency>();
         var context = CreateScopedContext(scope.ServiceProvider, Substitute.For<IKafkaProducer>(), "first");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<AggregateStorageException>(() =>
             provider.GetRequiredService<TopicRegistry>().Topics["scoped-events"].Handler(context));
 
         Assert.Equal(1, dependency.Disposals);
         scope.Dispose();
         Assert.Equal(1, dependency.Disposals);
+    }
+
+    [Fact]
+    public async Task MapProjector_UnresolvableStoreIsAStorageFailure()
+    {
+        var services = new ServiceCollection();
+        services.AddMinimalKafka();
+        services.AddScoped<ScopedProjectorDependency>();
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        app.MapProjector<ScopedDependencyProjector>(options =>
+        {
+            options.EventsTopic = "scoped-events";
+            options.StateTopic = "scoped-state";
+            options.ErrorTopic = "scoped-errors";
+        });
+        using var scope = provider.CreateScope();
+        var context = CreateScopedContext(scope.ServiceProvider, Substitute.For<IKafkaProducer>(), "first");
+
+        await Assert.ThrowsAsync<AggregateStorageException>(() =>
+            provider.GetRequiredService<TopicRegistry>().Topics["scoped-events"].Handler(context));
     }
 
     private static KafkaContext CreateScopedContext(IServiceProvider services, IKafkaProducer producer, string key)

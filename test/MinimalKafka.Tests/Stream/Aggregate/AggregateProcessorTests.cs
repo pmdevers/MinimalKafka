@@ -118,6 +118,33 @@ public class AggregateProcessorTests
         Assert.Equal(2, second.State);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessAsync_StoreTimeoutBypassesDeadLetter(bool failOnCommit)
+    {
+        var store = Substitute.For<IAggregateStore<string, int>>();
+        if (failOnCommit)
+        {
+            store.CommitAsync(default!, default!, default, default!, default)
+                .ReturnsForAnyArgs(Task.FromException(new TaskCanceledException("store timeout")));
+        }
+        else
+        {
+            store.LoadAsync("key", CancellationToken.None)
+                .Returns(Task.FromException<AggregateSnapshot<int>?>(new TaskCanceledException("store timeout")));
+        }
+        var producer = Substitute.For<IKafkaProducer>();
+        var processor = new AggregateProcessor<string, int>(store, new IncrementProjector(),
+            new AggregateProcessorOptions { StateTopic = "state", ErrorTopic = "errors" });
+        var middleware = new DeadLetterMiddleware("dlq", NullLogger<DeadLetterMiddleware>.Instance);
+
+        var exception = await Assert.ThrowsAsync<AggregateStorageException>(() =>
+            middleware.InvokeAsync(CreateContext(producer, 0, 5), c => processor.ProcessAsync(c, "key", CancellationToken.None)));
+
+        Assert.IsType<TaskCanceledException>(exception.InnerException);
+    }
+
     [Fact]
     public async Task ProcessAsync_StorageFailureBypassesDeadLetter()
     {

@@ -55,7 +55,7 @@ public sealed class AggregateProcessor<TKey, TState>(
             {
                 stored = await store.LoadAsync(key, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException and not AggregateConcurrencyException)
+            catch (Exception exception) when (IsStorageFailure(exception, cancellationToken))
             {
                 throw new AggregateStorageException("Failed to load aggregate state.", exception);
             }
@@ -99,12 +99,17 @@ public sealed class AggregateProcessor<TKey, TState>(
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            catch (Exception exception) when (exception is not OperationCanceledException and not AggregateConcurrencyException)
+            catch (Exception exception) when (IsStorageFailure(exception, cancellationToken))
             {
                 throw new AggregateStorageException("Failed to commit aggregate state and outbox message.", exception);
             }
         }
     }
+
+    // A store timeout can also surface as OperationCanceledException, without the message being canceled.
+    private static bool IsStorageFailure(Exception exception, CancellationToken cancellationToken) =>
+        exception is not AggregateConcurrencyException &&
+        !(exception is OperationCanceledException && cancellationToken.IsCancellationRequested);
 
     private async Task PublishErrorAsync(KafkaContext context, TKey key, string eventTypeName, string message, CancellationToken cancellationToken)
     {
