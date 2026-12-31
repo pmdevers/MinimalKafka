@@ -40,7 +40,7 @@ public class InMemoryAggregateStore<TKey, T>(IOptions<AggregateStorageOptions>? 
             }
 
             var saved = CloneSnapshot(snapshot);
-            var message = output with { Key = Clone(output.Key), State = Clone(output.State) };
+            var message = CloneMessage(output);
             _store[key] = saved;
             _pending.Enqueue(message);
         }
@@ -52,7 +52,7 @@ public class InMemoryAggregateStore<TKey, T>(IOptions<AggregateStorageOptions>? 
         cancellationToken.ThrowIfCancellationRequested();
         lock (_lock)
         {
-            return Task.FromResult(_pending.TryPeek(out var item) ? item with { Key = Clone(item.Key), State = Clone(item.State) } : null);
+            return Task.FromResult(_pending.TryPeek(out var item) ? CloneMessage(item) : null);
         }
     }
 
@@ -75,6 +75,14 @@ public class InMemoryAggregateStore<TKey, T>(IOptions<AggregateStorageOptions>? 
         }
         return Task.CompletedTask;
     }
+
+    private AggregateOutboxMessage<TKey, T> CloneMessage(AggregateOutboxMessage<TKey, T> message) =>
+        message with
+        {
+            Key = Clone(message.Key),
+            State = Clone(message.State),
+            Payload = message.Payload is null ? null : Clone(message.Payload)
+        };
 
     private AggregateSnapshot<T> CloneSnapshot(AggregateSnapshot<T> snapshot) =>
         new(Clone(snapshot.State), snapshot.Revision, new Dictionary<AggregatePartition, long>(snapshot.Offsets));

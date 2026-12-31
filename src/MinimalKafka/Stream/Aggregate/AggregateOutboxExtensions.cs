@@ -71,7 +71,7 @@ internal sealed class AggregateOutboxRegistry(ITopicNamingConvention? topicNamin
             : null;
 
     // Logical names such as "Users" and "users" can resolve to the same Kafka topic.
-    private string ResolveTopic(string topic) => topicNaming?.Apply(topic) ?? topic;
+    public string ResolveTopic(string topic) => topicNaming?.Apply(topic) ?? topic;
 
     public void Add(IAggregateOutboxRegistration registration)
     {
@@ -85,22 +85,25 @@ internal sealed class AggregateOutboxRegistry(ITopicNamingConvention? topicNamin
         _registrations.Reader.ReadAllAsync(cancellationToken);
 }
 
-// Publishing is generic so the key and the mapped value are serialized by their own types instead of object.
 internal interface IStateTransform<in TState>
 {
-    Task PublishAsync<TKey>(IKafkaProducer producer, string topic, TKey key, TState state,
-        KafkaHeaders headers, CancellationToken cancellationToken);
+    Task<AggregateOutboxPayload> SerializeAsync(IServiceProvider services, string physicalTopic, TState state,
+        CancellationToken cancellationToken);
 }
 
 internal sealed class StateTransform<TState, TOutput>(Func<TState, TOutput> transform) : IStateTransform<TState>
 {
-    public Task PublishAsync<TKey>(IKafkaProducer producer, string topic, TKey key, TState state,
-        KafkaHeaders headers, CancellationToken cancellationToken)
+    public async Task<AggregateOutboxPayload> SerializeAsync(IServiceProvider services, string physicalTopic,
+        TState state, CancellationToken cancellationToken)
     {
-        // Rejected here because a replaced producer could accept null, which would complete the outbox message.
         var output = transform(state) ?? throw new InvalidOperationException(
-            $"The state transform for topic '{topic}' returned null.");
-        return producer.ProduceAsync(topic, key, output, headers, cancellationToken: cancellationToken);
+            $"The state transform for topic '{physicalTopic}' returned null.");
+        var headers = new KafkaHeaders();
+        var value = await StreamSerialization.SerializeAsync(
+            services, physicalTopic, output, headers, format: null, cancellationToken).ConfigureAwait(false);
+        return new AggregateOutboxPayload(value, output.GetType().Name, headers.Count == 0
+            ? null
+            : headers.AsConfluentHeaders().ToDictionary(header => header.Key, header => (byte[]?)header.GetValueBytes()));
     }
 }
 
@@ -229,16 +232,29 @@ internal sealed class AggregateOutboxDispatcher<TKey, TState>(
             headers.Set("x-correlation-id", message.CorrelationId);
         }
 
-        var transform = registry?.FindTransform<TState>(typeof(TKey), message.Topic);
-        if (transform is null)
+        var payload = message.Payload;
+        // Output can be saved without a payload, for example before a transform was added.
+        if (payload is null && registry?.FindTransform<TState>(typeof(TKey), message.Topic) is { } transform)
+        {
+            payload = await transform.SerializeAsync(scope.ServiceProvider, registry.ResolveTopic(message.Topic),
+                message.State, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (payload is null)
         {
             await producer.ProduceAsync(message.Topic, message.Key, message.State, headers,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            await transform.PublishAsync(producer, message.Topic, message.Key, message.State, headers, cancellationToken)
-                .ConfigureAwait(false);
+            foreach (var (name, value) in payload.Headers ?? new Dictionary<string, byte[]?>())
+            {
+                headers.AsConfluentHeaders().Add(name, value);
+            }
+            // The producer would otherwise name the event type after the byte array.
+            AggregateHeaders.SetEventType(headers, payload.EventType);
+            await producer.ProduceAsync(message.Topic, message.Key, payload.Value, headers,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         await store.CompleteAsync(message.Id, cancellationToken).ConfigureAwait(false);
         return true;

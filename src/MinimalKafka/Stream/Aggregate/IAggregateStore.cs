@@ -12,6 +12,7 @@ namespace MinimalKafka.Stream.Aggregate;
 /// failure or lost lease, so downstream consumers requiring ordered state must reject stale revisions.
 /// Input records for each topic partition must be processed in offset order; no ordering is implied between different partitions.
 /// Keys must have stable equality and hash codes while stored.
+/// Pending messages must keep their <see cref="AggregateOutboxMessage{TKey, TState}.Payload"/>.
 /// </remarks>
 /// <typeparam name="TKey">Aggregate key type.</typeparam>
 /// <typeparam name="TState">Aggregate state type.</typeparam>

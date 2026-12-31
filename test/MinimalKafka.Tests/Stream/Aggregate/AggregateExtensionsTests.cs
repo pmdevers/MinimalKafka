@@ -8,6 +8,7 @@ using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
 using MinimalKafka.Stream.Aggregate;
+using System.Text;
 
 namespace MinimalKafka.Tests.Stream.Aggregate;
 
@@ -191,8 +192,42 @@ public class AggregateExtensionsTests
         var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
         Assert.True(await dispatcher.DispatchOnceAsync(CancellationToken.None));
 
-        await producer.Received(1).ProduceAsync("state", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
+        await producer.Received(1).ProduceAsync("state", "key", Utf8("count: 3"), Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
         Assert.Equal(3, (await store.LoadAsync("key", CancellationToken.None))!.State);
+    }
+
+    [Fact]
+    public async Task WithTransform_AnInstanceWithoutTheTransformPublishesTheMappedOutput()
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var services = new ServiceCollection().AddLogging();
+        services.AddMinimalKafka();
+        using var processing = services.BuildServiceProvider();
+        IApplicationBuilder app = new ApplicationBuilder(processing);
+        app.MapProjector<CountingProjector>().WithTransform((int count) => new Summary(count));
+        await ProcessAsync(processing, store);
+
+        var producer = Substitute.For<IKafkaProducer>();
+        KafkaHeaders? headers = null;
+        byte[]? value = null;
+        producer.ProduceAsync("state", "key", Arg.Any<byte[]>(), Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                value = call.Arg<byte[]>();
+                headers = call.Arg<KafkaHeaders>();
+                return Task.FromResult(new DeliveryResult<byte[], byte[]>());
+            });
+        var other = new ServiceCollection().AddLogging();
+        other.AddSingleton<IKafkaProducer>(producer);
+        other.AddSingleton<IAggregateStore<string, int>>(store);
+        using var publishing = other.BuildServiceProvider();
+
+        var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(publishing);
+        Assert.True(await dispatcher.DispatchOnceAsync(CancellationToken.None));
+
+        Assert.Equal("{\"Count\":1}", Encoding.UTF8.GetString(value!));
+        Assert.Equal("Summary", headers!.Get("x-event-type"));
+        Assert.Equal(1, (await store.LoadAsync("key", CancellationToken.None))!.State);
     }
 
     [Fact]
@@ -206,7 +241,7 @@ public class AggregateExtensionsTests
             null, message, CancellationToken.None);
         var producer = Substitute.For<IKafkaProducer>();
         var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        producer.ProduceAsync("state", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>())
+        producer.ProduceAsync("state", "key", Utf8("count: 3"), Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 published.TrySetResult(true);
@@ -274,33 +309,22 @@ public class AggregateExtensionsTests
         var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
         Assert.True(await dispatcher.DispatchOnceAsync(CancellationToken.None));
 
-        await producer.Received(1).ProduceAsync("users", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
+        await producer.Received(1).ProduceAsync("users", "key", Utf8("count: 3"), Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
         Assert.Throws<InvalidOperationException>(() => second.WithTransform((int count) => count));
     }
 
     [Fact]
-    public async Task WithTransform_NullResultKeepsTheOutputPending()
+    public async Task WithTransform_NullResultSavesNothing()
     {
         var store = new InMemoryAggregateStore<string, int>();
-        var source = new AggregatePartition("events", 0);
-        var message = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "state", "key", 3, 1, null, source, 5);
-        await store.CommitAsync("key",
-            new AggregateSnapshot<int>(3, 1, new Dictionary<AggregatePartition, long> { [source] = 5 }),
-            null, message, CancellationToken.None);
-        var producer = Substitute.For<IKafkaProducer>();
-        var services = new ServiceCollection().AddLogging();
-        services.AddMinimalKafka();
-        services.AddSingleton<IKafkaProducer>(producer);
-        services.AddSingleton<IAggregateStore<string, int>>(store);
-        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var provider = CreateProvider();
         IApplicationBuilder app = new ApplicationBuilder(provider);
         app.MapProjector<CountingProjector>().WithTransform((int count) => (string)null!);
 
-        var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.DispatchOnceAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProcessAsync(provider, store));
 
-        Assert.Empty(producer.ReceivedCalls());
-        Assert.NotNull(await store.GetPendingAsync(CancellationToken.None));
+        Assert.Null(await store.LoadAsync("key", CancellationToken.None));
+        Assert.Null(await store.GetPendingAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -343,6 +367,24 @@ public class AggregateExtensionsTests
         public Task<ApplyResults<int>> ApplyAsync(
             KafkaContext context, string key, int current, CancellationToken cancellationToken) =>
             Task.FromResult(ApplyResults<int>.Ok(current + 1));
+    }
+
+    private sealed record Summary(int Count);
+
+    private static byte[] Utf8(string expected) =>
+        Arg.Is<byte[]>(value => Encoding.UTF8.GetString(value) == expected);
+
+    private static Task ProcessAsync(IServiceProvider services, IAggregateStore<string, int> store)
+    {
+        var context = new KafkaContext(new ConsumeResult<byte[], byte[]>
+        {
+            Topic = "events",
+            Message = new Message<byte[], byte[]> { Key = [], Value = [], Headers = [] }
+        }, Substitute.For<IKafkaProducer>(), services, CancellationToken.None);
+        context.Headers.Set("x-event-type", "increment");
+        var processor = new AggregateProcessor<string, int>(store, new CountingProjector(),
+            new AggregateProcessorOptions { StateTopic = "state", ErrorTopic = "errors" });
+        return processor.ProcessAsync(context, "key", CancellationToken.None);
     }
 
     private static ServiceProvider CreateProvider()

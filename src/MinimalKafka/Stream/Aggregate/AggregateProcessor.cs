@@ -88,8 +88,18 @@ public sealed class AggregateProcessor<TKey, TState>(
             var revision = checked((stored?.Revision ?? 0) + 1);
             var snapshot = new AggregateSnapshot<TState>(result.State, revision, offsets);
             var correlationId = string.IsNullOrWhiteSpace(context.CorrelationId) ? Guid.NewGuid().ToString("D") : context.CorrelationId;
+            // Transformed here, so that an instance without the transform cannot publish the full state.
+            var registry = context.RequestServices.GetService<AggregateOutboxRegistry>();
+            var transform = registry?.FindTransform<TState>(typeof(TKey), options.StateTopic);
+            var payload = transform is null
+                ? null
+                : await transform.SerializeAsync(context.RequestServices, registry!.ResolveTopic(options.StateTopic),
+                    result.State, cancellationToken).ConfigureAwait(false);
             var output = new AggregateOutboxMessage<TKey, TState>(
-                Guid.NewGuid(), options.StateTopic, key, result.State, revision, correlationId, partition, context.Offset);
+                Guid.NewGuid(), options.StateTopic, key, result.State, revision, correlationId, partition, context.Offset)
+            {
+                Payload = payload
+            };
             try
             {
                 await store.CommitAsync(key, snapshot, stored?.Revision, output, cancellationToken).ConfigureAwait(false);

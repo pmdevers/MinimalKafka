@@ -18,6 +18,10 @@ public sealed class RocksDBAggregateStoreTests
     {
         using var fixture = new StoreFixture();
         var (snapshot, output) = Transition("key", 1, 5);
+        output = output with
+        {
+            Payload = new AggregateOutboxPayload([1, 2], "Summary", new Dictionary<string, byte[]?> { ["schema"] = [3] })
+        };
         using (var provider = fixture.CreateProvider())
         {
             var factory = Assert.IsType<RocksDBStreamStoreFactory>(provider.GetRequiredService<IKafkaStoreFactory>());
@@ -43,6 +47,10 @@ public sealed class RocksDBAggregateStoreTests
         Assert.Equal(5, restored.Offsets[new AggregatePartition("events", 0)]);
         Assert.Equal(output.Id, (await recovered.GetPendingAsync(CancellationToken.None))!.Id);
         Assert.Equal(1, (await recovered.GetPendingAsync(CancellationToken.None))!.State.Value);
+        var payload = (await recovered.GetPendingAsync(CancellationToken.None))!.Payload!;
+        Assert.Equal([1, 2], payload.Value);
+        Assert.Equal("Summary", payload.EventType);
+        Assert.Equal([3], payload.Headers!["schema"]);
         var (nextSnapshot, nextOutput) = Transition("key", 2, 6);
         await recovered.CommitAsync("key", nextSnapshot, 1, nextOutput, CancellationToken.None);
         await recovered.CompleteAsync(output.Id, CancellationToken.None);

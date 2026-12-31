@@ -24,11 +24,12 @@ public sealed class ProjectorBuilder : TopicBuilder
     }
 
     /// <summary>Maps the aggregate state to another object before it is published to the state topic.</summary>
-    /// <remarks>The store keeps the unmapped state. The transform runs when the outbox message is published and can
-    /// run more than once, so it should be free of side effects. If it throws or returns <see langword="null"/>,
-    /// publishing is retried and later messages of the same store wait. It applies to every message with this key
-    /// and state type published to the same Kafka topic as the state topic, after topic naming is applied. Call this
-    /// before the application starts.</remarks>
+    /// <remarks>The store keeps the unmapped state. The transform runs while an event is processed, and its serialized
+    /// result is saved with the outbox message, so every instance sharing the store publishes the same value. It can
+    /// run more than once, so it should be free of side effects and must not modify the state. If it throws or
+    /// returns <see langword="null"/>, processing the event fails and nothing is saved. It applies to every message
+    /// with this key and state type for the same Kafka topic as the state topic, after topic naming is applied. Call
+    /// this before the application starts.</remarks>
     /// <typeparam name="TState">The aggregate state type of the mapped projector.</typeparam>
     /// <typeparam name="TOutput">The type published to the state topic.</typeparam>
     /// <param name="transform">Creates the published value from the aggregate state.</param>
