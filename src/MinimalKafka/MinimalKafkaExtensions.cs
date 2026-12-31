@@ -11,6 +11,7 @@ using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
 using MinimalKafka.Serialization;
 using MinimalKafka.Stream;
+using MinimalKafka.Stream.Aggregate;
 using System.Text.RegularExpressions;
 
 namespace MinimalKafka;
@@ -41,6 +42,7 @@ public static class MinimalKafkaExtensions
             services.TryAddSingleton<IKafkaProducer, KafkaMessageProducer>();
             services.TryAddSingleton<IKafkaConsumerFactory, DefaultKafkaConsumerFactory>();
             services.AddHostedService<KafkaConsumerBackgroundService>();
+            AggregateOutboxExtensions.AddDispatcher(services);
 
             services.AddTransient<ITopicRegistry>(x => x.GetRequiredService<TopicRegistry>());
 

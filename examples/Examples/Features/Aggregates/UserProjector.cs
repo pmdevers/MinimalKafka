@@ -4,21 +4,22 @@ using MinimalKafka.Stream.Aggregate;
 
 namespace Examples.Features.Aggregates;
 
-[AggregateProjector<string, User>]
+[AggregateProjector<Guid, User>]
 public partial class UserProjector
 {
     public const string EventsTopic = "user-events";
     public const string StateTopic = "users";
     public const string ErrorTopic = "user-errors";
 
-    public static ApplyResults<User> Apply(KafkaContext context, string key, User? current, UserCreated @event)
+    public static ApplyResults<User> Apply(KafkaContext context, Guid key, User? current, UserCreated @event)
     {
         if (current is null)
         {
             return new User()
             {
-                UserId = key,
-                Name = @event.Name
+                Id = key,
+                Name = @event.Name,
+                Email = @event.Email,
             };
         }
         else
@@ -54,6 +55,6 @@ public partial class UserProjector
     }
 }
 
-public sealed record UserCreated(string Name);
+public sealed record UserCreated(string Name, string Email);
 public sealed record UserNameChanged(string Name);
 public sealed record UserPasswordChanged(string PasswordHash);

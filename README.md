@@ -83,7 +83,7 @@ public partial class UserProjector
 }
 ```
 
-Register an `IAggregateStore<string, User>` in dependency injection, then map the projector. The projector does not need to be registered:
+Register a transactional `IAggregateStore<string, User>`. Then map the projector; the projector itself does not need to be registered:
 
 ```csharp
 builder.Services.AddSingleton<IAggregateStore<string, User>, UserStore>();
@@ -96,7 +96,111 @@ app.MapProjector<UserProjector>(config =>
 });
 ```
 
-All three topic names are required. Projectors expose `ApplyAsync(context, key, current, cancellationToken)` and a generated `ProcessAsync(context, key, options, cancellationToken)` method that delegates to `AggregateProcessor<TKey, TState>` using the context's services. The mapping creates the projector and calls this method for each message.
+All three topic names are required.
+
+To publish something other than the stored aggregate to the state topic, add `WithTransform`:
+
+```csharp
+app.MapProjector<UserProjector>(config =>
+{
+    config.EventsTopic = "user-events";
+    config.StateTopic = "users";
+    config.ErrorTopic = "users-errors";
+})
+.WithTransform((User user) => new UserSummary(user.UserId, user.Name))
+.WithDeadLetter()
+.WithRetry();
+```
+
+`WithDeadLetter` and `WithRetry` (from `MinimalKafka.Middleware.Resilience`) apply to consuming events, not to publishing the state output.
+
+The store keeps the full `User`; only the published value changes. Call `WithTransform` directly after `MapProjector`, because other topic methods return a plain `TopicBuilder`. The lambda parameter type must be the projector's state type, and a state topic accepts one transform per key/state type. The transform runs while the event is processed, and its serialized result is saved with the outbox message. Every instance sharing the store therefore publishes the same value, even one without the transform. It can run more than once, so it should have no side effects and must not modify the state. If it throws or returns `null`, nothing is saved and processing fails like a failing projector, so `WithRetry` and `WithDeadLetter` apply. Instances that process events must all have the transform; during a rolling deployment that adds one, older instances still save the full state. Custom stores must persist `AggregateOutboxMessage.Payload`.
+
+Mapping a projector automatically enables outbox dispatch for its key/state type pair. For a store without a mapped projector, `AddAggregateOutbox<TKey, TState>()` can explicitly enable dispatch. Projectors expose `ApplyAsync(context, key, current, cancellationToken)`. For each message, the processor loads an isolated snapshot, applies the event, and atomically saves the new revision, per-topic-partition checkpoints, and a pending output. The dispatcher publishes the output separately.
+
+`IAggregateStore` is a contract. A production store must atomically compare the snapshot revision and persist the state, checkpoints, and pending message, return isolated copies, retain pending output across restarts, and coordinate its dispatch lease across all instances sharing that store. A lease is held during publication and acknowledgement, but a lost connection can release it while a publish is still in flight. The example in-memory implementation is **not durable**, only coordinates within one process, and copies keys and states with JSON serialization. Keys must have stable equality and hash codes while stored. Process each input topic partition in offset order; ordering between different partitions is not defined. Projector `Apply` methods can be retried on conflicts and must not perform non-idempotent external side effects.
+
+Delivery is at least once with a durable store: a crash after publication but before acknowledgement may cause a duplicate. Outputs carry `x-aggregate-outbox-id` and `x-aggregate-revision` headers. Downstream consumers must deduplicate by ID and reject stale revisions per aggregate key when they require ordered state, including after ambiguous publication failures. A dispatcher publishes pending records in store commit order.
+
+An exhausted aggregate concurrency conflict or aggregate storage failure bypasses the built-in dead-letter middleware and propagates, so the input offset is not committed by that middleware. Other custom middleware must likewise avoid swallowing those exceptions.
+
+Aggregate readers use `LoadAsync`; implementations atomically save state and output with `CommitAsync`. Snapshots must include their actual input topic, partition, offset, and revision; do not infer checkpoints from legacy snapshots with missing metadata.
+
+#### Storage serialization
+
+The RocksDB, PostgreSQL and example in-memory stores persist data with their own `System.Text.Json` options. `WithJsonSerializer` only affects messages. Fields are included by default, so keys such as value tuples stay distinct. Configure converters or other settings needed for persisted keys and states separately:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithAggregateStorageJson(json => json.Converters.Add(new JsonStringEnumConverter())));
+```
+
+Changing how existing data is written requires a data migration.
+
+#### RocksDB storage
+
+The `MinimalKafka.RocksDB` package provides local stream and aggregate/outbox storage:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithRocksDB(options => options.DataPath = "kafka-data"));
+```
+
+`WithRocksDB` registers both stores, replacing the previously registered stream factory and open-generic aggregate store. The aggregate database is stored in `.minimal-kafka-aggregates` under `DataPath`; preserve the entire directory across restarts. RocksDB exclusively locks each database path, so only one process can own it at a time. Dispatchers in that process coordinate per key/state type, but this is not a shared database for horizontally scaled instances. Separate paths do not share aggregate state or an outbox.
+
+Aggregate commits use a synchronized RocksDB write batch for the snapshot, checkpoints, and pending output. Keys and states use `System.Text.Json`; keys need a stable JSON representation. Aggregate stores are separated by key/state type, so changing type identities requires a data migration. Delivery is at least once, with the same downstream deduplication and revision requirements described above.
+
+#### PostgreSQL storage
+
+The `MinimalKafka.PostgreSQL` package uses EF Core and Npgsql for both stream storage and aggregate/outbox storage:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithPostgreSQL(options =>
+    {
+        options.ConnectionString = builder.Configuration.GetConnectionString("KafkaStore")!;
+        options.StoreNamespace = "my-service";
+    }));
+```
+
+`WithPostgreSQL` automatically initializes its `minimal_kafka` schema at startup; the configured database user needs permission to create the schema, tables, and indexes. Schema version 1 is tracked in the database; an unsupported version causes startup to fail. The optional store namespace separates different applications sharing a database and must remain stable across restarts.
+
+PostgreSQL uses `IOptions<PostgreSqlOptions>` and validates the connection string and namespace at startup. The provider captures these settings when initialized; changing them requires restarting the application. The previous string-based `WithPostgreSQL` overload has been removed.
+
+The initializer does not migrate existing tables. Databases created by earlier development versions with the old aggregate schema need to be recreated before use.
+
+Keys and states are persisted with `System.Text.Json`; keys must have a stable JSON representation. Aggregate stores are separated by namespace and key/state type: projectors using the same namespace and types share a store, and changing those type identities requires a data migration. Stream records are separated by namespace and physical topic. Indexed keys are subject to PostgreSQL's B-tree index-entry size limits. PostgreSQL uses advisory locks to serialize aggregate commits and coordinate dispatchers. Each instance keeps one dedicated, unpooled connection per aggregate store for dispatching; include these when sizing `max_connections`. Session advisory locks require a direct connection or a session-mode connection pooler.
+
+PostgreSQL and Kafka do not share a transaction. If a database session is lost while a Kafka publish is in flight, its advisory lock may be released before that publish finishes. Downstream consumers requiring ordered state must reject stale `x-aggregate-revision` values and deduplicate `x-aggregate-outbox-id`, as described above.
+
+##### Required server settings
+
+The input offset advances once an aggregate commit is acknowledged, so the commit must survive a database crash:
+
+| Setting | Required | How it is applied |
+| --- | --- | --- |
+| `fsync` | `on` | Server configuration (`postgresql.conf`); the provider cannot set it. |
+| `full_page_writes` | `on` | Server configuration (`postgresql.conf`); the provider cannot set it. |
+| `synchronous_commit` | `on` or `remote_apply` | Aggregate commits set `on` for their own transaction and keep `remote_apply`, whatever the server, role, database, or connection default is. |
+
+`fsync` and `full_page_writes` are PostgreSQL's defaults; the provider does not check them. Stream store writes use the configured `synchronous_commit`, so leave it `on` if they must be durable too. Surviving failover to a standby also requires synchronous replication (`synchronous_standby_names`).
+
+The `examples/PostgreSQLExample` project demonstrates publishing counter events, processing them with a PostgreSQL-backed aggregate and outbox, and querying the persisted state. Start Kafka and PostgreSQL, then set the PostgreSQL connection string through `ConnectionStrings__KafkaStore` (for example, using an environment variable). The database user needs schema-creation permissions. Kafka defaults to `127.0.0.1:19092`; override `Kafka__Common__bootstrap.servers` if necessary. If automatic topic creation is disabled, create `postgres-counter-events`, `postgres-counter-states`, and `postgres-counter-errors` first.
+
+```sh
+dotnet run --project examples/PostgreSQLExample -- --urls http://localhost:5000
+curl -X POST http://localhost:5000/counters/example/increments
+curl http://localhost:5000/counters/example
+```
+
+The POST returns once Kafka accepts the event; the GET may return 404 until the consumer processes it. Restart the application and query again to see the persisted state.
+
+PostgreSQL integration tests use Testcontainers to start a disposable PostgreSQL container with durable write settings enabled. A running Docker-compatible container engine is required; the tests fail if it is unavailable. The options-only tests can run without a container:
+
+```sh
+dotnet test test/MinimalKafka.PostgreSQL.Tests/MinimalKafka.PostgreSQL.Tests.csproj -c Release
+dotnet test test/MinimalKafka.PostgreSQL.Tests/MinimalKafka.PostgreSQL.Tests.csproj -c Release --filter FullyQualifiedName~PostgreSQLOptionsTests
+```
 
 An `Apply` handler may take the key as its first parameter, as in `Apply(string key, User? current, UserCreated @event)`. Two-parameter handlers remain supported. The state-only `IAggregateProjector<TState>` and `[AggregateProjector<TState>]` APIs have been removed; specify both key and state types when migrating.
 

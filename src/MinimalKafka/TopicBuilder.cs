@@ -7,11 +7,13 @@ namespace MinimalKafka;
 /// <summary>
 /// Builds per-topic consumer configuration, including message format and middleware pipeline.
 /// </summary>
-public sealed class TopicBuilder
+public class TopicBuilder
 {
     private readonly TopicRegistration _registration;
 
     internal TopicBuilder(TopicRegistration registration) => _registration = registration;
+
+    internal TopicRegistration Registration => _registration;
 
     /// <summary>Gets the Kafka topic name for this builder.</summary>
     public string Topic => _registration.Topic;

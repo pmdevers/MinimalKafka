@@ -9,18 +9,18 @@ public static class GetUser
     public const string Route = "/users/{id}";
 
     public static async Task<IResult> HandleAsync(
-        [FromServices] IAggregateStore<string, User> aggregateStore,
-        [FromRoute] string id,
+        [FromServices] IAggregateStore<Guid, User> aggregateStore,
+        [FromRoute] Guid id,
         CancellationToken cancellationToken)
     {
-        var user = await aggregateStore.GetAsync(id, cancellationToken);
+        var user = await aggregateStore.LoadAsync(id, cancellationToken);
         if (user is null)
         {
             return Results.NotFound();
         }
 
-        return Results.Ok(new UserResponse(user.State.UserId, user.State.Name));
+        return Results.Ok(new UserResponse(user.State.Id, user.State.Name, user.State.Email));
     }
 
-    public record UserResponse(string Id, string Name);
+    public record UserResponse(Guid Id, string Name, string Email);
 }

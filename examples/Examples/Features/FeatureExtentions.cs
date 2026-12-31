@@ -1,3 +1,4 @@
+using Examples.Domain;
 using Examples.Features.Aggregates;
 using Examples.Features.Basic;
 using Examples.Features.ClaimCheck;
@@ -74,7 +75,8 @@ public static class FeatureExtentions
                     config.EventsTopic = UserProjector.EventsTopic;
                     config.StateTopic = UserProjector.StateTopic;
                     config.ErrorTopic = UserProjector.ErrorTopic;
-                });
+                })
+                .WithTransform((User user) => new { user.Id, user.Name, user.Email });
 
             return app;
         }

@@ -10,3 +10,5 @@
   href: resilience.md
 - name: Dead-Letter Queues
   href: dead-letter-queues.md
+- name: ADR 0001 - Relational EF Core Storage
+  href: adr-0001-postgresql-storage.md

@@ -29,8 +29,8 @@ public static class AggregateExtensions
         /// <summary>Maps a generated keyed projector to its configured event topic.</summary>
         /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
         /// <param name="config">Configures the required event, state, and error topics.</param>
-        /// <returns>A topic builder for the projector's event topic.</returns>
-        public TopicBuilder MapProjector<TProjector>(Action<AggregateProcessorOptions>? config = default)
+        /// <returns>A projector builder for the projector's event topic.</returns>
+        public ProjectorBuilder MapProjector<TProjector>(Action<AggregateProcessorOptions>? config = default)
             where TProjector : IAggregateProjectorMapping
         {
             return TProjector.MapProjector(builder, config);
@@ -41,8 +41,8 @@ public static class AggregateExtensions
         /// <typeparam name="TState">The aggregate state type.</typeparam>
         /// <typeparam name="TProjector">The projector type, constructed for each message.</typeparam>
         /// <param name="config">Configures the required event, state, and error topics.</param>
-        /// <returns>A topic builder for the projector's event topic.</returns>
-        public TopicBuilder MapProjector<TKey, TState, TProjector>(Action<AggregateProcessorOptions>? config = default)
+        /// <returns>A projector builder for the projector's event topic.</returns>
+        public ProjectorBuilder MapProjector<TKey, TState, TProjector>(Action<AggregateProcessorOptions>? config = default)
             where TKey : notnull
             where TState : notnull
             where TProjector : class, IAggregateProjector<TKey, TState>
@@ -53,12 +53,24 @@ public static class AggregateExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(options.StateTopic);
             ArgumentException.ThrowIfNullOrWhiteSpace(options.ErrorTopic);
 
-            return builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
+            var topic = builder.MapTopic(options.EventsTopic, async (KafkaContext context, [FromKey] TKey key, CancellationToken cancellationToken) =>
             {
+                // Resolved before the projector, which may depend on the store, so that a failure bypasses dead-lettering.
+                IAggregateStore<TKey, TState> store;
+                try
+                {
+                    store = context.RequestServices.GetRequiredService<IAggregateStore<TKey, TState>>();
+                }
+                catch (Exception exception) when (!(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    throw new AggregateStorageException("Failed to resolve the aggregate store.", exception);
+                }
+
                 var projector = ActivatorUtilities.CreateInstance<TProjector>(context.RequestServices);
                 try
                 {
-                    await projector.ProcessAsync(context, key, options, cancellationToken).ConfigureAwait(false);
+                    var processor = new AggregateProcessor<TKey, TState>(store, projector, options);
+                    await processor.ProcessAsync(context, key, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -72,6 +84,10 @@ public static class AggregateExtensions
                     }
                 }
             });
+            builder.ApplicationServices.GetRequiredService<AggregateOutboxRegistry>()
+                .Add(new AggregateOutboxRegistration<TKey, TState>());
+            return new ProjectorBuilder(
+                topic.Registration, typeof(TKey), typeof(TState), options.StateTopic, builder.ApplicationServices);
         }
     }
 }

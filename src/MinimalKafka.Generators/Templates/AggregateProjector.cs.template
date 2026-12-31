@@ -3,5 +3,5 @@
 using MinimalKafka.Stream.Aggregate;
 {{Namespace}}{{Accessibility}} partial class {{ClassName}} : global::MinimalKafka.Stream.Aggregate.IAggregateProjector<{{KeyType}}, {{StateType}}>, global::MinimalKafka.Stream.Aggregate.IAggregateProjectorMapping
 {
-{{MappingMethod}}{{ProcessMethod}}{{ApplyMethods}}
+{{MappingMethod}}{{ApplyMethods}}
 }

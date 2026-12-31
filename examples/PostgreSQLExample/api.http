@@ -1,0 +1,10 @@
+@baseUrl = http://localhost:5000
+@counterId = example
+
+# Start the example with: dotnet run --project examples\PostgreSQLExample -- --urls http://localhost:5000
+
+### Increment the counter
+POST {{baseUrl}}/counters/{{counterId}}/increments
+
+### Read the counter (processing is asynchronous, so an initial request may return 404)
+GET {{baseUrl}}/counters/{{counterId}}
