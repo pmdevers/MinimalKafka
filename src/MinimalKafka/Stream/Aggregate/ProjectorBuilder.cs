@@ -27,7 +27,8 @@ public sealed class ProjectorBuilder : TopicBuilder
     /// <remarks>The store keeps the unmapped state. The transform runs when the outbox message is published and can
     /// run more than once, so it should be free of side effects. If it throws or returns <see langword="null"/>,
     /// publishing is retried and later messages of the same store wait. It applies to every message with this key
-    /// and state type published to the state topic. Call this before the application starts.</remarks>
+    /// and state type published to the same Kafka topic as the state topic, after topic naming is applied. Call this
+    /// before the application starts.</remarks>
     /// <typeparam name="TState">The aggregate state type of the mapped projector.</typeparam>
     /// <typeparam name="TOutput">The type published to the state topic.</typeparam>
     /// <param name="transform">Creates the published value from the aggregate state.</param>

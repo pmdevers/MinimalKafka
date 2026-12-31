@@ -48,7 +48,7 @@ internal sealed class AggregateOutboxRegistration<TKey, TState> : IAggregateOutb
         ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<TKey, TState>>(services).RunAsync(cancellationToken);
 }
 
-internal sealed class AggregateOutboxRegistry
+internal sealed class AggregateOutboxRegistry(ITopicNamingConvention? topicNaming = null)
 {
     private readonly ConcurrentDictionary<(Type Key, Type State), byte> _stores = new();
     private readonly Channel<IAggregateOutboxRegistration> _registrations = Channel.CreateUnbounded<IAggregateOutboxRegistration>(
@@ -58,16 +58,20 @@ internal sealed class AggregateOutboxRegistry
     public void AddTransform<TState, TOutput>(Type keyType, string topic, Func<TState, TOutput> transform)
         where TOutput : notnull
     {
-        if (!_transforms.TryAdd((keyType, typeof(TState), topic), new StateTransform<TState, TOutput>(transform)))
+        var physicalTopic = ResolveTopic(topic);
+        if (!_transforms.TryAdd((keyType, typeof(TState), physicalTopic), new StateTransform<TState, TOutput>(transform)))
         {
-            throw new InvalidOperationException($"A transform is already registered for state topic '{topic}'.");
+            throw new InvalidOperationException($"A transform is already registered for state topic '{physicalTopic}'.");
         }
     }
 
     public IStateTransform<TState>? FindTransform<TState>(Type keyType, string topic) =>
-        _transforms.TryGetValue((keyType, typeof(TState), topic), out var transform)
+        _transforms.TryGetValue((keyType, typeof(TState), ResolveTopic(topic)), out var transform)
             ? (IStateTransform<TState>)transform
             : null;
+
+    // Logical names such as "Users" and "users" can resolve to the same Kafka topic.
+    private string ResolveTopic(string topic) => topicNaming?.Apply(topic) ?? topic;
 
     public void Add(IAggregateOutboxRegistration registration)
     {

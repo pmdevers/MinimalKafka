@@ -246,6 +246,39 @@ public class AggregateExtensionsTests
     }
 
     [Fact]
+    public async Task WithTransform_MatchesStateTopicsAfterTopicNaming()
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var source = new AggregatePartition("events", 0);
+        var message = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "users", "key", 3, 1, null, source, 5);
+        await store.CommitAsync("key",
+            new AggregateSnapshot<int>(3, 1, new Dictionary<AggregatePartition, long> { [source] = 5 }),
+            null, message, CancellationToken.None);
+        var producer = Substitute.For<IKafkaProducer>();
+        var services = new ServiceCollection().AddLogging();
+        services.AddMinimalKafka(kafka => kafka.WithTopicNaming(options => options.Lowercase = true));
+        services.AddSingleton<IKafkaProducer>(producer);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        ProjectorBuilder Map(string eventsTopic, string stateTopic) =>
+            app.MapProjector<string, int, CountingProjector>(options =>
+            {
+                options.EventsTopic = eventsTopic;
+                options.StateTopic = stateTopic;
+                options.ErrorTopic = "errors";
+            });
+        Map("first-events", "Users").WithTransform((int count) => $"count: {count}");
+        var second = Map("second-events", "users");
+
+        var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
+        Assert.True(await dispatcher.DispatchOnceAsync(CancellationToken.None));
+
+        await producer.Received(1).ProduceAsync("users", "key", "count: 3", Arg.Any<KafkaHeaders>(), null, Arg.Any<CancellationToken>());
+        Assert.Throws<InvalidOperationException>(() => second.WithTransform((int count) => count));
+    }
+
+    [Fact]
     public void WithTransform_ShouldRejectWrongStateTypeAndSecondTransform()
     {
         using var provider = CreateProvider();
