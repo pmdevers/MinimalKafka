@@ -118,6 +118,38 @@ public class AggregateProcessorTests
         Assert.Equal(2, second.State);
     }
 
+    [Fact]
+    public void AggregateError_KeepsFiveValueConstructionAndDeconstruction()
+    {
+        var timestamp = DateTime.UnixEpoch;
+        var error = new AggregateError("key", "event", "message", 5, timestamp);
+
+        var (key, eventName, message, offset, time) = error;
+        var restored = JsonSerializer.Deserialize<AggregateError>(JsonSerializer.Serialize(error with { Partition = 2 }));
+
+        Assert.Equal(("key", "event", "message", 5L, timestamp), (key, eventName, message, offset, time));
+        Assert.Equal(0, error.Partition);
+        Assert.Equal(error with { Partition = 2 }, restored);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    public async Task InMemoryStore_RejectsTransitionsWithoutTheNextRevision(long snapshotRevision, long outputRevision)
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var source = new AggregatePartition("events", 0);
+        var offsets = new Dictionary<AggregatePartition, long> { [source] = 5 };
+        var first = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "state", "key", 1, 1, null, source, 5);
+        await store.CommitAsync("key", new AggregateSnapshot<int>(1, 1, offsets), null, first, CancellationToken.None);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CommitAsync("key",
+            new AggregateSnapshot<int>(2, snapshotRevision, offsets), 1,
+            first with { Id = Guid.NewGuid(), Revision = outputRevision }, CancellationToken.None));
+
+        Assert.Equal(1, (await store.LoadAsync("key", CancellationToken.None))!.State);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

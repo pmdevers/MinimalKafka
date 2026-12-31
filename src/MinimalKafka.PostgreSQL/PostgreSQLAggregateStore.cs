@@ -10,9 +10,12 @@ namespace MinimalKafka.PostgreSQL;
 internal sealed class PostgreSqlAggregateStore<TKey, TState>(
     IDbContextFactory<PostgreSqlContext> contextFactory,
     PostgreSqlInitializer initializer,
-    IOptions<PostgreSqlOptions> options) : IAggregateStore<TKey, TState>
+    PostgreSqlDispatchLeases leases,
+    IOptions<PostgreSqlOptions> options,
+    IOptions<AggregateStorageOptions> storageOptions) : IAggregateStore<TKey, TState>
     where TKey : notnull
 {
+    private readonly JsonSerializerOptions _json = storageOptions.Value.Json;
     private readonly string _storeId = JsonSerializer.Serialize(new[]
     {
         options.Value.StoreNamespace,
@@ -39,20 +42,20 @@ internal sealed class PostgreSqlAggregateStore<TKey, TState>(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(output);
-        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key);
-        var state = JsonSerializer.SerializeToUtf8Bytes(snapshot.State);
+        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key, _json);
+        var state = JsonSerializer.SerializeToUtf8Bytes(snapshot.State, _json);
         if (snapshot.Revision != checked((expectedRevision ?? 0) + 1) ||
             output.Revision != snapshot.Revision ||
-            !keyBytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.Key)) ||
-            !state.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.State)) ||
+            !keyBytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.Key, _json)) ||
+            !state.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.State, _json)) ||
             !snapshot.Offsets.TryGetValue(output.Source, out var sourceOffset) || sourceOffset != output.Offset)
         {
             throw new ArgumentException("The snapshot and outbox message do not describe the same transition.");
         }
 
         var offsets = JsonSerializer.SerializeToUtf8Bytes(snapshot.Offsets.Select(
-            item => new OffsetEntry(item.Key.Topic, item.Key.Partition, item.Value)).ToArray());
-        var message = JsonSerializer.SerializeToUtf8Bytes(output);
+            item => new OffsetEntry(item.Key.Topic, item.Key.Partition, item.Value)).ToArray(), _json);
+        var message = JsonSerializer.SerializeToUtf8Bytes(output, _json);
 
         await initializer.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -96,27 +99,7 @@ internal sealed class PostgreSqlAggregateStore<TKey, TState>(
     public async Task<IAsyncDisposable> AcquireDispatchLeaseAsync(CancellationToken cancellationToken)
     {
         await initializer.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-        var connectionString = new NpgsqlConnectionStringBuilder(options.Value.ConnectionString)
-        {
-            Pooling = false,
-            Multiplexing = false,
-            Enlist = false
-        }.ConnectionString;
-        var connection = new NpgsqlConnection(connectionString);
-        try
-        {
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = new NpgsqlCommand(
-                "SELECT pg_advisory_lock(hashtextextended(@name, 0))", connection);
-            command.Parameters.AddWithValue("name", "minimal-kafka:dispatch:" + _storeId);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            return connection;
-        }
-        catch
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
+        return await leases.AcquireAsync(_storeId, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<AggregateOutboxMessage<TKey, TState>?> GetPendingAsync(CancellationToken cancellationToken)
@@ -145,15 +128,15 @@ internal sealed class PostgreSqlAggregateStore<TKey, TState>(
     private async Task<AggregateRow?> FindAsync(TKey key, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
-        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key);
+        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key, _json);
         await initializer.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         return await context.Aggregates.AsNoTracking().SingleOrDefaultAsync(
             x => x.StoreId == _storeId && x.Key == keyBytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private static TValue Deserialize<TValue>(byte[] value) =>
-        JsonSerializer.Deserialize<TValue>(value)
+    private TValue Deserialize<TValue>(byte[] value) =>
+        JsonSerializer.Deserialize<TValue>(value, _json)
         ?? throw new InvalidOperationException($"Could not deserialize aggregate value of type '{typeof(TValue)}'.");
 
     private static string TypeId(Type type)

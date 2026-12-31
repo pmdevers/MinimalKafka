@@ -36,6 +36,7 @@ public static class PostgreSqlBuilderExtensions
             services.AddDbContextFactory<PostgreSqlContext>((provider, options) =>
                 options.UseNpgsql(provider.GetRequiredService<IOptions<PostgreSqlOptions>>().Value.ConnectionString));
             services.AddSingleton<PostgreSqlInitializer>();
+            services.AddSingleton<PostgreSqlDispatchLeases>();
             services.AddHostedService<PostgreSqlInitializationService>();
 
             services.Replace(ServiceDescriptor.Singleton<IKafkaStoreFactory, PostgreSqlStreamStoreFactory>());

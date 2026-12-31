@@ -20,6 +20,8 @@ internal sealed class RocksDBAggregateDatabase : IDisposable
     // RocksDB's exclusive database lock limits writers to this process.
     public object SyncRoot { get; } = new();
     public WriteOptions DurableWrites { get; } = new WriteOptions().SetSync(true);
+    // Where each store's next pending lookup starts, to skip deleted keys. Guarded by SyncRoot.
+    public Dictionary<string, byte[]> PendingCursors { get; } = new(StringComparer.Ordinal);
 
     public SemaphoreSlim GetDispatchLock(string storeId) =>
         _dispatchLocks.GetOrAdd(storeId, static _ => new SemaphoreSlim(1, 1));

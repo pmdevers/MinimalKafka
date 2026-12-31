@@ -279,6 +279,31 @@ public class AggregateExtensionsTests
     }
 
     [Fact]
+    public async Task WithTransform_NullResultKeepsTheOutputPending()
+    {
+        var store = new InMemoryAggregateStore<string, int>();
+        var source = new AggregatePartition("events", 0);
+        var message = new AggregateOutboxMessage<string, int>(Guid.NewGuid(), "state", "key", 3, 1, null, source, 5);
+        await store.CommitAsync("key",
+            new AggregateSnapshot<int>(3, 1, new Dictionary<AggregatePartition, long> { [source] = 5 }),
+            null, message, CancellationToken.None);
+        var producer = Substitute.For<IKafkaProducer>();
+        var services = new ServiceCollection().AddLogging();
+        services.AddMinimalKafka();
+        services.AddSingleton<IKafkaProducer>(producer);
+        services.AddSingleton<IAggregateStore<string, int>>(store);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        app.MapProjector<CountingProjector>().WithTransform((int count) => (string)null!);
+
+        var dispatcher = ActivatorUtilities.CreateInstance<AggregateOutboxDispatcher<string, int>>(provider);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.DispatchOnceAsync(CancellationToken.None));
+
+        Assert.Empty(producer.ReceivedCalls());
+        Assert.NotNull(await store.GetPendingAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public void WithTransform_ShouldRejectWrongStateTypeAndSecondTransform()
     {
         using var provider = CreateProvider();

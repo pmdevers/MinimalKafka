@@ -126,6 +126,17 @@ An exhausted aggregate concurrency conflict or aggregate storage failure bypasse
 
 Aggregate readers use `LoadAsync`; implementations atomically save state and output with `CommitAsync`. Snapshots must include their actual input topic, partition, offset, and revision; do not infer checkpoints from legacy snapshots with missing metadata.
 
+#### Storage serialization
+
+The RocksDB, PostgreSQL and example in-memory stores persist data with their own `System.Text.Json` options. `WithJsonSerializer` only affects messages. Fields are included by default, so keys such as value tuples stay distinct. Configure converters or other settings needed for persisted keys and states separately:
+
+```csharp
+builder.Services.AddMinimalKafka(kafka =>
+    kafka.WithAggregateStorageJson(json => json.Converters.Add(new JsonStringEnumConverter())));
+```
+
+Changing how existing data is written requires a data migration.
+
 #### RocksDB storage
 
 The `MinimalKafka.RocksDB` package provides local stream and aggregate/outbox storage:
@@ -158,7 +169,7 @@ PostgreSQL uses `IOptions<PostgreSqlOptions>` and validates the connection strin
 
 The initializer does not migrate existing tables. Databases created by earlier development versions with the old aggregate schema need to be recreated before use.
 
-Keys and states are persisted with `System.Text.Json`; keys must have a stable JSON representation. Aggregate stores are separated by namespace and key/state type: projectors using the same namespace and types share a store, and changing those type identities requires a data migration. Stream records are separated by namespace and physical topic. Indexed keys are subject to PostgreSQL's B-tree index-entry size limits. PostgreSQL uses advisory locks to serialize aggregate commits and coordinate dispatchers.
+Keys and states are persisted with `System.Text.Json`; keys must have a stable JSON representation. Aggregate stores are separated by namespace and key/state type: projectors using the same namespace and types share a store, and changing those type identities requires a data migration. Stream records are separated by namespace and physical topic. Indexed keys are subject to PostgreSQL's B-tree index-entry size limits. PostgreSQL uses advisory locks to serialize aggregate commits and coordinate dispatchers. Each instance keeps one dedicated, unpooled connection per aggregate store for dispatching; include these when sizing `max_connections`. Session advisory locks require a direct connection or a session-mode connection pooler.
 
 PostgreSQL and Kafka do not share a transaction. If a database session is lost while a Kafka publish is in flight, its advisory lock may be released before that publish finishes. Downstream consumers requiring ordered state must reject stale `x-aggregate-revision` values and deduplicate `x-aggregate-outbox-id`, as described above.
 

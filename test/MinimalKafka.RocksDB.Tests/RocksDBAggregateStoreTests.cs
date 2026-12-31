@@ -132,6 +132,53 @@ public sealed class RocksDBAggregateStoreTests
     }
 
     [Fact]
+    public async Task FieldBasedKeys_DoNotShareAnAggregate()
+    {
+        using var fixture = new StoreFixture();
+        using var provider = fixture.CreateProvider();
+        using var scope = provider.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<(string, int), State>>();
+        var source = new AggregatePartition("events", 0);
+        var state = new State { Value = 1 };
+        var snapshot = new AggregateSnapshot<State>(state, 1, new Dictionary<AggregatePartition, long> { [source] = 5 });
+
+        await store.CommitAsync(("tenant", 1), snapshot, null,
+            new(Guid.NewGuid(), "state", ("tenant", 1), state, 1, null, source, 5), CancellationToken.None);
+
+        Assert.Null(await store.LoadAsync(("tenant", 2), CancellationToken.None));
+        Assert.Equal(("tenant", 1), (await store.GetPendingAsync(CancellationToken.None))!.Key);
+    }
+
+    [Fact]
+    public async Task Outbox_FindsNewOutputAfterBeingDrained()
+    {
+        using var fixture = new StoreFixture();
+        var (first, output1) = Transition("first", 1, 5);
+        var (second, output2) = Transition("second", 1, 6);
+        var (third, output3) = Transition("third", 1, 7);
+        using (var provider = fixture.CreateProvider())
+        {
+            using var scope = provider.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+            Assert.Null(await store.GetPendingAsync(CancellationToken.None));
+            await store.CommitAsync("first", first, null, output1, CancellationToken.None);
+            Assert.Equal(output1.Id, (await store.GetPendingAsync(CancellationToken.None))!.Id);
+            await store.CompleteAsync(output1.Id, CancellationToken.None);
+            Assert.Null(await store.GetPendingAsync(CancellationToken.None));
+            await store.CommitAsync("second", second, null, output2, CancellationToken.None);
+            Assert.Equal(output2.Id, (await store.GetPendingAsync(CancellationToken.None))!.Id);
+            await store.CompleteAsync(output2.Id, CancellationToken.None);
+        }
+
+        using var restarted = fixture.CreateProvider();
+        using var restartedScope = restarted.CreateScope();
+        var recovered = restartedScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+        Assert.Null(await recovered.GetPendingAsync(CancellationToken.None));
+        await recovered.CommitAsync("third", third, null, output3, CancellationToken.None);
+        Assert.Equal(output3.Id, (await recovered.GetPendingAsync(CancellationToken.None))!.Id);
+    }
+
+    [Fact]
     public async Task DispatchLease_IsSharedAcrossScopesAndSupportsCancellation()
     {
         using var fixture = new StoreFixture();

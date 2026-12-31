@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using MinimalKafka.Stream.Aggregate;
 using RocksDbSharp;
 using System.Globalization;
@@ -6,10 +7,13 @@ using System.Text.Json;
 
 namespace MinimalKafka.Stream.Storage.RocksDB;
 
-internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDatabase database)
+internal sealed class RocksDBAggregateStore<TKey, TState>(
+    RocksDBAggregateDatabase database,
+    IOptions<AggregateStorageOptions> storageOptions)
     : IAggregateStore<TKey, TState>
     where TKey : notnull
 {
+    private readonly JsonSerializerOptions _json = storageOptions.Value.Json;
     private readonly string _prefix = "store/" + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
         new[] { TypeId(typeof(TKey)), TypeId(typeof(TState)) })) + "/";
 
@@ -17,7 +21,7 @@ internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDataba
     {
         ArgumentNullException.ThrowIfNull(key);
         cancellationToken.ThrowIfCancellationRequested();
-        var value = database.Db.Get(Encoding.UTF8.GetBytes(SnapshotKey(JsonSerializer.SerializeToUtf8Bytes(key))));
+        var value = database.Db.Get(Encoding.UTF8.GetBytes(SnapshotKey(JsonSerializer.SerializeToUtf8Bytes(key, _json))));
         if (value is null)
         {
             return Task.FromResult<AggregateSnapshot<TState>?>(null);
@@ -37,12 +41,12 @@ internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDataba
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(output);
         cancellationToken.ThrowIfCancellationRequested();
-        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key);
-        var state = JsonSerializer.SerializeToUtf8Bytes(snapshot.State);
+        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key, _json);
+        var state = JsonSerializer.SerializeToUtf8Bytes(snapshot.State, _json);
         if (snapshot.Revision != checked((expectedRevision ?? 0) + 1) ||
             output.Revision != snapshot.Revision ||
-            !keyBytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.Key)) ||
-            !state.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.State)) ||
+            !keyBytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.Key, _json)) ||
+            !state.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(output.State, _json)) ||
             !snapshot.Offsets.TryGetValue(output.Source, out var sourceOffset) || sourceOffset != output.Offset)
         {
             throw new ArgumentException("The snapshot and outbox message do not describe the same transition.");
@@ -50,11 +54,12 @@ internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDataba
 
         var saved = new StoredSnapshot(state, snapshot.Revision, snapshot.Offsets.Select(
             item => new OffsetEntry(item.Key.Topic, item.Key.Partition, item.Value)).ToArray());
-        var snapshotBytes = JsonSerializer.SerializeToUtf8Bytes(saved);
-        var messageBytes = JsonSerializer.SerializeToUtf8Bytes(output);
+        var snapshotBytes = JsonSerializer.SerializeToUtf8Bytes(saved, _json);
+        var messageBytes = JsonSerializer.SerializeToUtf8Bytes(output, _json);
         var snapshotKey = SnapshotKey(keyBytes);
         var idKey = "id/" + output.Id.ToString("N");
         var sequenceKey = _prefix + "sequence";
+
 
         lock (database.SyncRoot)
         {
@@ -70,10 +75,8 @@ internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDataba
                 throw new InvalidOperationException("The outbox message identifier already exists.");
             }
 
-            var sequenceBytes = database.Db.Get(Encoding.UTF8.GetBytes(sequenceKey));
-            var sequence = checked((sequenceBytes is null ? 0 : long.Parse(
-                Encoding.UTF8.GetString(sequenceBytes), CultureInfo.InvariantCulture)) + 1);
-            var pendingKey = _prefix + "pending/" + sequence.ToString("D20", CultureInfo.InvariantCulture);
+            var sequence = checked(LastSequence() + 1);
+            var pendingKey = PendingKey(sequence);
             using var batch = new WriteBatch();
             batch.Put(Encoding.UTF8.GetBytes(snapshotKey), snapshotBytes);
             batch.Put(sequenceKey, sequence.ToString(CultureInfo.InvariantCulture));
@@ -127,19 +130,35 @@ internal sealed class RocksDBAggregateStore<TKey, TState>(RocksDBAggregateDataba
     {
         var prefix = Encoding.UTF8.GetBytes(_prefix + "pending/");
         using var iterator = database.Db.NewIterator();
-        iterator.Seek(prefix);
-        if (!iterator.Valid())
+        iterator.Seek(database.PendingCursors.GetValueOrDefault(_prefix, prefix));
+        if (iterator.Valid())
         {
-            return null;
+            var key = iterator.Key();
+            if (key.AsSpan().StartsWith(prefix))
+            {
+                database.PendingCursors[_prefix] = key;
+                return (key, iterator.Value());
+            }
         }
-        var key = iterator.Key();
-        return key.AsSpan().StartsWith(prefix) ? (key, iterator.Value()) : null;
+
+        // Nothing is pending, so later lookups can start after the last assigned sequence.
+        database.PendingCursors[_prefix] = Encoding.UTF8.GetBytes(PendingKey(checked(LastSequence() + 1)));
+        return null;
     }
+
+    private long LastSequence()
+    {
+        var value = database.Db.Get(Encoding.UTF8.GetBytes(_prefix + "sequence"));
+        return value is null ? 0 : long.Parse(Encoding.UTF8.GetString(value), CultureInfo.InvariantCulture);
+    }
+
+    private string PendingKey(long sequence) =>
+        _prefix + "pending/" + sequence.ToString("D20", CultureInfo.InvariantCulture);
 
     private string SnapshotKey(byte[] key) => _prefix + "snapshot/" + Convert.ToBase64String(key);
 
-    private static TValue Deserialize<TValue>(byte[] value) =>
-        JsonSerializer.Deserialize<TValue>(value)
+    private TValue Deserialize<TValue>(byte[] value) =>
+        JsonSerializer.Deserialize<TValue>(value, _json)
         ?? throw new InvalidOperationException($"Could not deserialize aggregate value of type '{typeof(TValue)}'.");
 
     private static string TypeId(Type type)

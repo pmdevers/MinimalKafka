@@ -95,8 +95,13 @@ internal interface IStateTransform<in TState>
 internal sealed class StateTransform<TState, TOutput>(Func<TState, TOutput> transform) : IStateTransform<TState>
 {
     public Task PublishAsync<TKey>(IKafkaProducer producer, string topic, TKey key, TState state,
-        KafkaHeaders headers, CancellationToken cancellationToken) =>
-        producer.ProduceAsync(topic, key, transform(state), headers, cancellationToken: cancellationToken);
+        KafkaHeaders headers, CancellationToken cancellationToken)
+    {
+        // Rejected here because a replaced producer could accept null, which would complete the outbox message.
+        var output = transform(state) ?? throw new InvalidOperationException(
+            $"The state transform for topic '{topic}' returned null.");
+        return producer.ProduceAsync(topic, key, output, headers, cancellationToken: cancellationToken);
+    }
 }
 
 internal sealed class AggregateOutboxDispatcher(

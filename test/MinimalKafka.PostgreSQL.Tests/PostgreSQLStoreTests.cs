@@ -98,6 +98,70 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
     }
 
     [Fact]
+    public async Task AggregateStore_DispatchLeaseWaitsBeyondTheCommandTimeout()
+    {
+        var connectionString = new NpgsqlConnectionStringBuilder(container.ConnectionString)
+        {
+            CommandTimeout = 1
+        }.ConnectionString;
+        await using var test = await DatabaseFixture.CreateAsync(connectionString);
+        await using var other = test.CreateProvider(test.StoreNamespace);
+        using var scope = test.Provider.CreateScope();
+        using var otherScope = other.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+        var otherStore = otherScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var holder = await store.AcquireDispatchLeaseAsync(timeout.Token);
+        var standby = otherStore.AcquireDispatchLeaseAsync(timeout.Token);
+        await Task.Delay(TimeSpan.FromSeconds(3), timeout.Token);
+        Assert.False(standby.IsCompleted);
+
+        await holder.DisposeAsync();
+        await using var lease = await standby;
+    }
+
+    [Fact]
+    public async Task AggregateStore_DispatchLeaseReusesAndReplacesItsConnection()
+    {
+        var applicationName = "lease-" + Guid.NewGuid().ToString("N");
+        var connectionString = new NpgsqlConnectionStringBuilder(container.ConnectionString)
+        {
+            ApplicationName = applicationName
+        }.ConnectionString;
+        await using var test = await DatabaseFixture.CreateAsync(connectionString);
+        using var scope = test.Provider.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
+        await using var admin = new NpgsqlConnection(container.ConnectionString);
+        await admin.OpenAsync();
+
+        async Task<List<int>> LeaseSessions()
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT pid FROM pg_stat_activity WHERE application_name = @name AND query LIKE '%pg_advisory_unlock%'", admin);
+            command.Parameters.AddWithValue("name", applicationName);
+            await using var reader = await command.ExecuteReaderAsync();
+            var sessions = new List<int>();
+            while (await reader.ReadAsync())
+            {
+                sessions.Add(reader.GetInt32(0));
+            }
+            return sessions;
+        }
+
+        await (await store.AcquireDispatchLeaseAsync(CancellationToken.None)).DisposeAsync();
+        var session = Assert.Single(await LeaseSessions());
+        await (await store.AcquireDispatchLeaseAsync(CancellationToken.None)).DisposeAsync();
+        Assert.Equal(session, Assert.Single(await LeaseSessions()));
+
+        await using var terminate = new NpgsqlCommand("SELECT pg_terminate_backend(@pid, 5000)", admin);
+        terminate.Parameters.AddWithValue("pid", session);
+        await terminate.ExecuteNonQueryAsync();
+        await (await store.AcquireDispatchLeaseAsync(CancellationToken.None)).DisposeAsync();
+        Assert.NotEqual(session, Assert.Single(await LeaseSessions()));
+    }
+
+    [Fact]
     public async Task AggregateStore_PersistsIsolatedSnapshotAndOutboxAcrossProviders()
     {
         await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
@@ -175,8 +239,9 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
     public async Task AggregateStore_DispatchLeaseExcludesOtherConnections()
     {
         await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
+        await using var other = test.CreateProvider(test.StoreNamespace);
         using var firstScope = test.Provider.CreateScope();
-        using var secondScope = test.Provider.CreateScope();
+        using var secondScope = other.CreateScope();
         var first = firstScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
         var second = secondScope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
 
