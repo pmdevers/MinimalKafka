@@ -9,37 +9,54 @@ done
 echo "Creating topics..."
 
 topics=(
-  "aanvragers"
+  # Examples: basic, retry and claim check
+  "my-topic"
+  "other-topic"
+  "retry"
+  "retry-dlq"
+  "upload-file"
+
+  # Examples: movies, branched by genre (topic names are case-sensitive)
+  "movies"
+  "Comedy-movies"
+  "Horror-movies"
+  "Thriller-movies"
   "comedy-movies"
   "drama-movies"
   "fantasy-movies"
+  "horror-movies"
+  "thriller-movies"
+  "unknown-movies"
+
+  # Examples: streams
+  "orders"
+  "payments"
+  "payed-orders"
+  "low-risk-orders"
+  "medium-risk-orders"
+  "high-risk-orders"
+
+  # Examples: user aggregate
+  "user-events"
+  "users"
+  "user-errors"
+
+  # PostgreSQLExample
+  "postgres-counter-events"
+  "postgres-counter-states"
+  "postgres-counter-errors"
+
+  # KafkaAdventure (suffixed with the environment name)
   "game-commands-development"
+  "game-echo-development"
   "game-go-development"
   "game-help-development"
+  "game-inventory-development"
   "game-locations-development"
   "game-look-development"
   "game-player-location-development"
   "game-player-position-development"
   "game-response-development"
-  "high-risk-orders"
-  "horror-movies"
-  "low-risk-orders"
-  "medium-risk-orders"
-  "movies"
-  "my-topic"
-  "orders"
-  "other-topic"
-  "payments"
-  "payed-orders"
-  "retry"
-  "thriller-movies"
-  "uitgangspunten"
-  "uitgangspunten-met-aanvragers"
-  "unknown-movies"
-  "upload-file"
-  "users-events"
-  "users-errors"
-  "users"
 )
 
 for topic in "${topics[@]}"; do
