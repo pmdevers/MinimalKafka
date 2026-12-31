@@ -21,15 +21,7 @@ internal sealed class PostgreSqlInitializer(IDbContextFactory<PostgreSqlContext>
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
             await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(1296782411, 1)", cancellationToken).ConfigureAwait(false);
-            await context.Database.ExecuteSqlRawAsync("""
-                CREATE SCHEMA IF NOT EXISTS minimal_kafka;
-                CREATE TABLE IF NOT EXISTS minimal_kafka.schema_version (
-                    id integer PRIMARY KEY CHECK (id = 1),
-                    version integer NOT NULL
-                );
-                INSERT INTO minimal_kafka.schema_version (id, version) VALUES (1, 1)
-                    ON CONFLICT (id) DO NOTHING;
-                """, cancellationToken).ConfigureAwait(false);
+            await context.Database.ExecuteSqlRawAsync(ReadScript("CreateSchema.sql"), cancellationToken).ConfigureAwait(false);
 
             var version = await context.Database.SqlQueryRaw<int>(
                 "SELECT version AS \"Value\" FROM minimal_kafka.schema_version WHERE id = 1")
@@ -39,31 +31,7 @@ internal sealed class PostgreSqlInitializer(IDbContextFactory<PostgreSqlContext>
                 throw new InvalidOperationException($"Unsupported MinimalKafka PostgreSQL schema version: {version}.");
             }
 
-            await context.Database.ExecuteSqlRawAsync("""
-                CREATE TABLE IF NOT EXISTS minimal_kafka.streams (
-                    store_namespace text NOT NULL,
-                    topic text NOT NULL,
-                    key bytea NOT NULL,
-                    value bytea NOT NULL,
-                    PRIMARY KEY (store_namespace, topic, key)
-                );
-                CREATE TABLE IF NOT EXISTS minimal_kafka.aggregates (
-                    store_id text NOT NULL,
-                    key bytea NOT NULL,
-                    state bytea NOT NULL,
-                    offsets bytea NOT NULL,
-                    revision bigint NOT NULL,
-                    PRIMARY KEY (store_id, key)
-                );
-                CREATE TABLE IF NOT EXISTS minimal_kafka.outbox (
-                    id uuid PRIMARY KEY,
-                    store_id text NOT NULL,
-                    sequence bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-                    message bytea NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS ix_outbox_store_sequence
-                    ON minimal_kafka.outbox (store_id, sequence);
-                """, cancellationToken).ConfigureAwait(false);
+            await context.Database.ExecuteSqlRawAsync(ReadScript("CreateTables.sql"), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             _initialized = true;
         }
@@ -71,6 +39,15 @@ internal sealed class PostgreSqlInitializer(IDbContextFactory<PostgreSqlContext>
         {
             _gate.Release();
         }
+    }
+
+    private static string ReadScript(string name)
+    {
+        using var stream = typeof(PostgreSqlInitializer).Assembly
+            .GetManifestResourceStream(typeof(PostgreSqlInitializer), $"Scripts.{name}")
+            ?? throw new InvalidOperationException($"Embedded SQL script '{name}' was not found.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 }
 

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MinimalKafka.Stream;
 using System.Collections.Concurrent;
 
@@ -8,7 +9,7 @@ internal sealed class PostgreSqlStreamStoreFactory(
     IServiceProvider serviceProvider,
     IDbContextFactory<PostgreSqlContext> contextFactory,
     PostgreSqlInitializer initializer,
-    PostgreSqlConnectionOptions options) : IKafkaStoreFactory
+    IOptions<PostgreSqlOptions> options) : IKafkaStoreFactory
 {
     private readonly ConcurrentDictionary<string, IKafkaStore> _stores = new(StringComparer.Ordinal);
 
@@ -17,7 +18,7 @@ internal sealed class PostgreSqlStreamStoreFactory(
     public IKafkaStore GetStore(string topicName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
-        return _stores.GetOrAdd(topicName, name => new PostgreSqlStreamStore(ServiceProvider, name, contextFactory, initializer, options));
+        return _stores.GetOrAdd(topicName, name => new PostgreSqlStreamStore(ServiceProvider, name, contextFactory, initializer, options.Value));
     }
 
     public void Dispose() { }
@@ -28,7 +29,7 @@ internal sealed class PostgreSqlStreamStore(
     string topicName,
     IDbContextFactory<PostgreSqlContext> contextFactory,
     PostgreSqlInitializer initializer,
-    PostgreSqlConnectionOptions options) : IKafkaStore
+    PostgreSqlOptions options) : IKafkaStore
 {
     public IServiceProvider ServiceProvider { get; } = serviceProvider;
     public string TopicName { get; } = topicName;

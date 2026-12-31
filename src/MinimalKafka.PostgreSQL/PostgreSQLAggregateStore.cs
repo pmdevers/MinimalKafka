@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MinimalKafka.PostgreSQL.Models;
 using MinimalKafka.Stream.Aggregate;
 using Npgsql;
@@ -9,12 +10,12 @@ namespace MinimalKafka.PostgreSQL;
 internal sealed class PostgreSqlAggregateStore<TKey, TState>(
     IDbContextFactory<PostgreSqlContext> contextFactory,
     PostgreSqlInitializer initializer,
-    PostgreSqlConnectionOptions options) : IAggregateStore<TKey, TState>
+    IOptions<PostgreSqlOptions> options) : IAggregateStore<TKey, TState>
     where TKey : notnull
 {
     private readonly string _storeId = JsonSerializer.Serialize(new[]
     {
-        options.StoreNamespace,
+        options.Value.StoreNamespace,
         TypeId(typeof(TKey)),
         TypeId(typeof(TState))
     });
@@ -90,7 +91,7 @@ internal sealed class PostgreSqlAggregateStore<TKey, TState>(
     public async Task<IAsyncDisposable> AcquireDispatchLeaseAsync(CancellationToken cancellationToken)
     {
         await initializer.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
-        var connectionString = new NpgsqlConnectionStringBuilder(options.ConnectionString)
+        var connectionString = new NpgsqlConnectionStringBuilder(options.Value.ConnectionString)
         {
             Pooling = false,
             Multiplexing = false,

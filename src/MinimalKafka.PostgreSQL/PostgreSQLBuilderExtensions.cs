@@ -6,7 +6,9 @@ using MinimalKafka.PostgreSQL;
 using MinimalKafka.Stream;
 using MinimalKafka.Stream.Aggregate;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace MinimalKafka;
+#pragma warning restore IDE0130 // Namespace does not match folder structure
 
 /// <summary>Registers PostgreSQL-backed stream and aggregate stores.</summary>
 public static class PostgreSqlBuilderExtensions
@@ -31,20 +33,14 @@ public static class PostgreSqlBuilderExtensions
                 .Validate(options => !string.IsNullOrWhiteSpace(options.StoreNamespace), "A PostgreSQL store namespace is required.")
                 .ValidateOnStart();
             services.Configure(configure);
-            services.AddSingleton(provider =>
-            {
-                var options = provider.GetRequiredService<IOptions<PostgreSqlOptions>>().Value;
-                return new PostgreSqlConnectionOptions(options.ConnectionString, options.StoreNamespace);
-            });
             services.AddDbContextFactory<PostgreSqlContext>((provider, options) =>
-                options.UseNpgsql(provider.GetRequiredService<PostgreSqlConnectionOptions>().ConnectionString));
+                options.UseNpgsql(provider.GetRequiredService<IOptions<PostgreSqlOptions>>().Value.ConnectionString));
             services.AddSingleton<PostgreSqlInitializer>();
             services.AddHostedService<PostgreSqlInitializationService>();
+
             services.Replace(ServiceDescriptor.Singleton<IKafkaStoreFactory, PostgreSqlStreamStoreFactory>());
             services.Replace(ServiceDescriptor.Scoped(typeof(IAggregateStore<,>), typeof(PostgreSqlAggregateStore<,>)));
             return builder;
         }
     }
 }
-
-internal sealed record PostgreSqlConnectionOptions(string ConnectionString, string StoreNamespace);
