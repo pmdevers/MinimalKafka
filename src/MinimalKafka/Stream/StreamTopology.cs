@@ -1,4 +1,7 @@
 using MinimalKafka.Runtime;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace MinimalKafka.Stream;
 
@@ -53,11 +56,6 @@ internal sealed class StreamTopologyRegistry
     {
         lock (_gate)
         {
-            if (_topologies.Any(existing => existing.Id == topology.Id))
-            {
-                throw new InvalidOperationException($"Stream topology '{topology.Id}' is already registered.");
-            }
-
             _topologies.Add(topology);
         }
     }
@@ -69,7 +67,6 @@ internal sealed class StreamTopologyCompiler(
 {
     private readonly TopicRegistry _topicRegistry = topicRegistry;
     private readonly StreamTopologyRegistry _topologyRegistry = topologyRegistry;
-    private long _nextTopologyId;
 
     internal void Register(StreamTopologyDefinition topology)
     {
@@ -109,10 +106,30 @@ internal sealed class StreamTopologyCompiler(
 
         return topology with
         {
-            Id = $"topology-{Interlocked.Increment(ref _nextTopologyId)}",
+            Id = CreateStableTopologyId(topology),
             Sources = sources,
             Operator = terminal
         };
+    }
+
+    private static string CreateStableTopologyId(StreamTopologyDefinition topology)
+    {
+        var sourceTopics = topology.Sources
+            .Select(source => source.Topic)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(topic => topic, StringComparer.Ordinal)
+            .ToArray();
+        var outputTopics = topology.Operator.OutputTopics
+            .OrderBy(topic => topic, StringComparer.Ordinal)
+            .ToArray();
+        var identity = JsonSerializer.Serialize(new
+        {
+            Sources = sourceTopics,
+            Kind = topology.Operator.Kind,
+            Outputs = outputTopics
+        });
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
+        return $"topology-{Convert.ToHexString(hash).ToLowerInvariant()}";
     }
 
     internal static void Validate(StreamTopologyDefinition topology)

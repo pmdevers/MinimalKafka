@@ -20,6 +20,7 @@ public sealed class TopicRegistration(string topic, ConsumerDelegate handler)
     /// Gets or sets the delegate that handles consumed messages.
     /// </summary>
     public ConsumerDelegate Handler { get; set; } = handler;
+    internal ConsumerDelegate? NonStreamHandler { get; set; } = handler;
     /// <summary>
     /// Gets or sets the format string.
     /// </summary>
@@ -60,7 +61,8 @@ internal sealed class TopicRegistry : ITopicRegistry
         var newHandler = HandlerAdapter.Create(handler);
         var newRegistration = new TopicRegistration(topic, newHandler)
         {
-            UsesKafkaTransactions = useKafkaTransactions
+            UsesKafkaTransactions = useKafkaTransactions,
+            NonStreamHandler = useKafkaTransactions ? null : newHandler
         };
 
         if (!_topics.TryAdd(topic, newRegistration))
@@ -68,16 +70,15 @@ internal sealed class TopicRegistry : ITopicRegistry
             var existingRegistration = _topics[topic];
             var existingHandler = existingRegistration.Handler;
             existingRegistration.UsesKafkaTransactions |= useKafkaTransactions;
-
-            // Wrap both delegates to execute simultaneously
-            async Task combinedHandler(KafkaContext context)
+            if (!useKafkaTransactions)
             {
-                var task1 = existingHandler(context);
-                var task2 = newHandler(context);
-                await Task.WhenAll(task1, task2).ConfigureAwait(false);
+                var existingNonStreamHandler = existingRegistration.NonStreamHandler;
+                existingRegistration.NonStreamHandler = existingNonStreamHandler is null
+                    ? newHandler
+                    : Combine(existingNonStreamHandler, newHandler);
             }
 
-            existingRegistration.Handler = combinedHandler;
+            existingRegistration.Handler = Combine(existingHandler, newHandler);
         }
 
         return _topics[topic];
@@ -85,4 +86,12 @@ internal sealed class TopicRegistry : ITopicRegistry
 
     public string[] GetTopics()
         => [.. _topics.Keys];
+
+    private static ConsumerDelegate Combine(ConsumerDelegate first, ConsumerDelegate second) =>
+        async context =>
+        {
+            var firstTask = first(context);
+            var secondTask = second(context);
+            await Task.WhenAll(firstTask, secondTask).ConfigureAwait(false);
+        };
 }

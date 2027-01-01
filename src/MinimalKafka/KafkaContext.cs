@@ -2,6 +2,7 @@ using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using MinimalKafka.Hosting;
 using MinimalKafka.Producing;
+using MinimalKafka.Stream;
 
 namespace MinimalKafka;
 
@@ -56,6 +57,8 @@ public sealed class KafkaContext(
     public CancellationToken CancellationToken { get; } = cancellationToken;
 
     internal IKafkaTransaction? StreamTransaction { get; set; }
+
+    internal StreamTaskId? StreamTaskId { get; set; }
 }
 
 /// <summary>Configures Kafka consumption and production. Features are added as extension methods on this builder.</summary>

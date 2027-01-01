@@ -102,6 +102,83 @@ public class StreamStore_Tests
         Assert.Equal("two"u8.ToArray(), await reopened.GetStore("second").FindByKeyAsync("key"u8.ToArray()));
     }
 
+    [Fact]
+    public async Task TaskStores_RestoreAndRemainIsolatedAcrossRestart()
+    {
+        using var fixture = new StoreFixture();
+        var id = new StreamTaskId("topology", 0);
+        byte[] key = [0, 255];
+        using (var provider = fixture.CreateProvider())
+        {
+            var factory = provider.GetRequiredService<IKafkaStoreFactory>();
+            var store = factory.GetStore("store", id);
+            await store.AddOrUpdate(key, "old"u8.ToArray());
+            await store.RestoreUpsertAsync(key, "restored"u8.ToArray());
+            await store.RestoreUpsertAsync("empty"u8.ToArray(), Array.Empty<byte>());
+            await factory.GetStore("store", new StreamTaskId("topology", 1)).AddOrUpdate(key, "partition"u8.ToArray());
+            await factory.GetStore("store", new StreamTaskId("other", 0)).AddOrUpdate(key, "topology"u8.ToArray());
+            await factory.GetStore("other", id).AddOrUpdate(key, "store"u8.ToArray());
+            await factory.GetStore("store").AddOrUpdate(key, "legacy"u8.ToArray());
+            Assert.Equal(id, store.TaskId);
+            Assert.Equal("store", store.StoreName);
+            Assert.Throws<ArgumentNullException>(() => factory.GetStore("store", default));
+        }
+
+        using var restarted = fixture.CreateProvider();
+        var reopened = restarted.GetRequiredService<IKafkaStoreFactory>();
+        var restored = reopened.GetStore("store", id);
+        Assert.Equal("restored"u8.ToArray(), await restored.FindByKeyAsync(key));
+        Assert.Empty((await restored.FindByKeyAsync("empty"u8.ToArray()))!);
+        await restored.RestoreDeleteAsync(key);
+        await restored.RestoreDeleteAsync(key);
+        Assert.Null(await restored.FindByKeyAsync(key));
+        Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
+        Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
+        Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
+        Assert.Equal("legacy"u8.ToArray(), await reopened.GetStore("store").FindByKeyAsync(key));
+        var items = new List<byte[]>();
+        await foreach (var item in restored.GetItems()) items.Add(item);
+        Assert.Empty(Assert.Single(items));
+    }
+
+    [Fact]
+    public async Task ClearAsync_RemovesOnlyTaskStateAndPersistsAcrossRestart()
+    {
+        using var fixture = new StoreFixture();
+        var id = new StreamTaskId("topology", 0);
+        byte[] key = [0, 255];
+        using (var provider = fixture.CreateProvider())
+        {
+            var factory = provider.GetRequiredService<IKafkaStoreFactory>();
+            var store = factory.GetStore("store", id);
+            await store.AddOrUpdate(key, "stale"u8.ToArray());
+            await store.AddOrUpdate(Array.Empty<byte>(), "empty-key"u8.ToArray());
+            await store.AddOrUpdate("stale2"u8.ToArray(), "stale2"u8.ToArray());
+            await factory.GetStore("store", new StreamTaskId("topology", 1)).AddOrUpdate(key, "partition"u8.ToArray());
+            await factory.GetStore("store", new StreamTaskId("other", 0)).AddOrUpdate(key, "topology"u8.ToArray());
+            await factory.GetStore("other", id).AddOrUpdate(key, "store"u8.ToArray());
+            await factory.GetStore("store").AddOrUpdate(key, "legacy"u8.ToArray());
+            await store.ClearAsync();
+            await store.ClearAsync();
+        }
+
+        using var restarted = fixture.CreateProvider();
+        var reopened = restarted.GetRequiredService<IKafkaStoreFactory>();
+        var restored = reopened.GetStore("store", id);
+        Assert.Null(await restored.FindByKeyAsync(key));
+        Assert.Null(await restored.FindByKeyAsync(Array.Empty<byte>()));
+        Assert.Null(await restored.FindByKeyAsync("stale2"u8.ToArray()));
+        var items = new List<byte[]>();
+        await foreach (var item in restored.GetItems()) items.Add(item);
+        Assert.Empty(items);
+        await restored.RestoreUpsertAsync(key, "replayed"u8.ToArray());
+        Assert.Equal("replayed"u8.ToArray(), await restored.FindByKeyAsync(key));
+        Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
+        Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
+        Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
+        Assert.Equal("legacy"u8.ToArray(), await reopened.GetStore("store").FindByKeyAsync(key));
+    }
+
     private sealed class StoreFixture : IDisposable
     {
         private readonly string _path = Directory.CreateTempSubdirectory("MinimalKafka-RocksDB-").FullName;

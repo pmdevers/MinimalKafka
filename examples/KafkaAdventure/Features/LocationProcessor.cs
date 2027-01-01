@@ -9,6 +9,8 @@ public static class LocationProcessor
         where TBuilder : IApplicationBuilder
     {
         builder.MapStream<int, Location>("game-locations")
-            .ToTable("locations");
+            .Into((context, _, location) =>
+                context.ProduceAsync(AdventureProcessor.Topic, AdventureProcessor.Key,
+                    new AdventureEvent(location, null, null)));
     }
 }

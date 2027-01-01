@@ -165,7 +165,7 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         }
 
         var storeFactory = context.RequestServices.GetRequiredService<IKafkaStoreFactory>();
-        var store = storeFactory.GetStore(topicName);
+        var store = storeFactory.GetStoreForTask(topicName, context.StreamTaskId);
 
         if (context.Value is null)
         {

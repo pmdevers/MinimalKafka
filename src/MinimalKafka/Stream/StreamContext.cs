@@ -46,6 +46,7 @@ public sealed class StreamContext(KafkaContext context)
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
 
         var topicName = RequestServices.GetRequiredService<ITopicNamingConvention>().Apply(topic);
-        return RequestServices.GetRequiredService<IKafkaStoreFactory>().GetStore(topicName);
+        return RequestServices.GetRequiredService<IKafkaStoreFactory>()
+            .GetStoreForTask(topicName, KafkaContext.StreamTaskId);
     }
 }

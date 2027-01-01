@@ -44,18 +44,24 @@ public class StreamProcessingTests
     }
 
     [Fact]
-    public void StreamTopologyCompiler_ShouldAssignStableLocalNodeIds()
+    public void StreamTopologyCompiler_ShouldAssignStableTopologyAndLocalNodeIds()
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
 
         app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
-        app.MapStream<Guid, PaymentReceived>("payments").Into((_, _, _) => Task.CompletedTask);
+        app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
 
         var topologies = provider.GetRequiredService<StreamTopologyRegistry>().Topologies;
-        topologies.Select(topology => topology.Id).Should().Equal("topology-1", "topology-2");
+        topologies.Select(topology => topology.Id).Distinct().Should().ContainSingle();
         topologies.Select(topology => topology.Sources.Single().Id).Should().OnlyContain(id => id == "source-0");
         topologies.Select(topology => topology.Operator.Id).Should().OnlyContain(id => id == "operator-0");
+
+        var restartedProvider = BuildServiceProvider(out _);
+        IApplicationBuilder restartedApp = new ApplicationBuilder(restartedProvider);
+        restartedApp.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
+        restartedProvider.GetRequiredService<StreamTopologyRegistry>().Topologies.Single().Id
+            .Should().Be(topologies[0].Id);
     }
 
     [Fact]
@@ -113,6 +119,26 @@ public class StreamProcessingTests
         await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
 
         stored.Should().Be(OrderCreated.Sample);
+    }
+
+    [Fact]
+    public async Task MapStream_Into_ShouldUseTaskScopedStoreWhenTaskIdIsSet()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Single();
+        var taskId = new StreamTaskId(topology.Id, 0);
+        var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
+        context.StreamTaskId = taskId;
+
+        await registry.Topics["orders"].Handler(context);
+
+        var storeFactory = provider.GetRequiredService<IKafkaStoreFactory>();
+        var key = await SerializeAsync(provider, "orders", OrderCreated.Sample.Id, new KafkaHeaders());
+        Assert.NotNull(await storeFactory.GetStore("orders", taskId).FindByKeyAsync(key));
+        Assert.Null(await storeFactory.GetStore("orders").FindByKeyAsync(key));
     }
 
     [Fact]

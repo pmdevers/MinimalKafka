@@ -14,9 +14,10 @@ Each fluent registration compiles to a small graph:
 - `StreamTopologyDefinition` groups those nodes.
 
 The currently supported terminal operations are process (`Into`), branch, table materialization, key join, and
-predicate join. IDs are stable within the registration sequence: source and operator IDs are local to a topology,
-and topology IDs are assigned in registration order. Validation rejects missing/duplicate source references and
-handler bindings that do not match the operator inputs.
+predicate join. Source and operator IDs are local to a topology. Topology IDs are deterministic fingerprints of
+the source topics, operator kind, and declared outputs, so adding an unrelated registration does not change task
+identity. Definitions with the same fingerprint belong to the same task group. Validation rejects
+missing/duplicate source references and handler bindings that do not match the operator inputs.
 
 `StreamTopologyCompiler` currently registers each node's input handlers with `TopicRegistry` as a transitional
 backend. This preserves current execution behavior while the topology model is established. The partition-task

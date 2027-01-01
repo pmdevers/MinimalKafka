@@ -5,6 +5,15 @@ CREATE TABLE IF NOT EXISTS minimal_kafka.streams (
     value bytea NOT NULL,
     PRIMARY KEY (store_namespace, topic, key)
 );
+CREATE TABLE IF NOT EXISTS minimal_kafka.task_streams (
+    store_namespace text NOT NULL,
+    store_name text NOT NULL,
+    topology_id text NOT NULL,
+    partition integer NOT NULL,
+    key bytea NOT NULL,
+    value bytea NOT NULL,
+    PRIMARY KEY (store_namespace, store_name, topology_id, partition, key)
+);
 CREATE TABLE IF NOT EXISTS minimal_kafka.aggregates (
     store_id text NOT NULL,
     key bytea NOT NULL,

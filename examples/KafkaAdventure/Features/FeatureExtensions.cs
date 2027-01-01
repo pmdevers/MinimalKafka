@@ -8,6 +8,7 @@ public static class FeatureExtensions
         {
             app.MapLocationsApi();
             app.MapLocations();
+            app.MapAdventure();
             app.MapInput();
             app.MapCommand();
             app.MapGo();

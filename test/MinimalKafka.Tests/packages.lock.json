@@ -572,6 +572,11 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "ZstdSharp.Port": {
+        "type": "Transitive",
+        "resolved": "0.8.7",
+        "contentHash": "+4VpxvzEKaHpfTjsLRMhQHx6brqGBkIA+fjUM3wUW8ZoWpPFAeKrO2Nf4uZDeBjjzNDNxSRvLQH4b3S9Ku4JJQ=="
+      },
       "examples": {
         "type": "Project",
         "dependencies": {
@@ -585,6 +590,19 @@
           "Serilog.Settings.Configuration": "[10.0.1, )",
           "Serilog.Sinks.Console": "[6.1.1, )",
           "System.Text.Json": "[11.0.1, )"
+        }
+      },
+      "kafkaadventure": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.FileProviders.Embedded": "[11.0.0, )",
+          "MinimalKafka": "[1.0.0, )",
+          "MinimalKafka.Dashboard": "[1.0.0, )",
+          "MinimalKafka.RocksDB": "[1.0.0, )",
+          "Serilog": "[4.4.0, )",
+          "Serilog.Extensions.Logging": "[10.0.0, )",
+          "Serilog.Settings.Configuration": "[10.0.1, )",
+          "Serilog.Sinks.Console": "[6.1.1, )"
         }
       },
       "minimalkafka": {
@@ -607,6 +625,14 @@
           "Confluent.Kafka": "[2.16.0, )",
           "Microsoft.Extensions.FileProviders.Embedded": "[11.0.0, )",
           "MinimalKafka": "[1.0.0, )",
+          "System.Text.Json": "[11.0.1, )"
+        }
+      },
+      "minimalkafka.rocksdb": {
+        "type": "Project",
+        "dependencies": {
+          "MinimalKafka": "[1.0.0, )",
+          "RocksDB": "[11.12.0.7641, )",
           "System.Text.Json": "[11.0.1, )"
         }
       },
@@ -733,6 +759,15 @@
           "System.Diagnostics.DiagnosticSource": "11.0.0"
         }
       },
+      "RocksDB": {
+        "type": "CentralTransitive",
+        "requested": "[11.12.0.7641, )",
+        "resolved": "11.12.0.7641",
+        "contentHash": "dGsfa5ohEEqubi5LDnQV+QqSQFKBXgttrKnu9k9iN0XTxLmr7loriOqwRhiySSCNkl7GkNJW4/Rb1XK/yD+vLQ==",
+        "dependencies": {
+          "ZstdSharp.Port": "0.8.7"
+        }
+      },
       "Scalar.AspNetCore": {
         "type": "CentralTransitive",
         "requested": "[2.20.0, )",
@@ -742,8 +777,8 @@
       "Serilog": {
         "type": "CentralTransitive",
         "requested": "[4.4.0, )",
-        "resolved": "4.3.0",
-        "contentHash": "+cDryFR0GRhsGOnZSKwaDzRRl4MupvJ42FhCE4zhQRVanX0Jpg6WuCBk59OVhVDPmab1bB+nRykAnykYELA9qQ=="
+        "resolved": "4.4.0",
+        "contentHash": "ZC6Le3rr4TVJJjS4KsQAesxeF1EhW9qcZmmG7eP5Y2G3+gTGkJEUXkq4+tZNPtyp05I0wWOxnIjwtxFweJsObw=="
       },
       "Serilog.Extensions.Logging": {
         "type": "CentralTransitive",

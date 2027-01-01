@@ -161,7 +161,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
             }
 
             var storeFactory = context.RequestServices.GetRequiredService<IKafkaStoreFactory>();
-            var otherStore = storeFactory.GetStore(otherTopic);
+            var otherStore = storeFactory.GetStoreForTask(otherTopic, context.StreamTaskId);
             var otherValueBytes = context.Key is null
                 ? null
                 : await otherStore.FindByKeyAsync(context.Key).ConfigureAwait(false);
@@ -362,7 +362,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                     context.CancellationToken).ConfigureAwait(false);
 
             var storeFactory = context.RequestServices.GetRequiredService<IKafkaStoreFactory>();
-            var otherStore = storeFactory.GetStore(otherTopic);
+            var otherStore = storeFactory.GetStoreForTask(otherTopic, context.StreamTaskId);
             var streamContext = new StreamContext(context);
             var hasMatch = false;
 

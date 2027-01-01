@@ -8,6 +8,7 @@ using MinimalKafka.Middleware.Resilience;
 using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
 using MinimalKafka.Serialization;
+using MinimalKafka.Stream;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +30,147 @@ public class CatchAll : IConsumerMiddleware
 
     public class KafkaConsumerBackgroundServiceTests
     {
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ExecuteAsync_WhenJoinSideIsUnassigned_DefersUntilItArrives(bool release, bool lost)
+        {
+            using var cts = new CancellationTokenSource();
+            var calls = 0;
+            ConsumerDelegate handler = _ =>
+            {
+                calls++;
+                return Task.CompletedTask;
+            };
+            var topologyRegistry = new StreamTopologyRegistry();
+            topologyRegistry.Add(new StreamTopologyDefinition(
+                "join-topology",
+                [
+                    new StreamSourceNode("left", "orders", typeof(string), typeof(string)),
+                    new StreamSourceNode("right", "payments", typeof(string), typeof(string))
+                ],
+                new StreamOperatorNode(
+                    "join",
+                    StreamOperatorKind.KeyJoin,
+                    ["left", "right"],
+                    [new StreamHandlerBinding("left", handler), new StreamHandlerBinding("right", handler)],
+                    [])));
+            var result = new ConsumeResult<byte[], byte[]>
+            {
+                Topic = "orders",
+                Partition = new Partition(0),
+                Offset = new Offset(7),
+                Message = new Message<byte[], byte[]> { Key = "key"u8.ToArray(), Value = "value"u8.ToArray(), Headers = [] }
+            };
+            var consumer = new StubKafkaConsumer(null, result);
+            var factory = new StubKafkaConsumerFactory(consumer, new TopicPartition("orders", new Partition(0)));
+            var transaction = new StubKafkaTransaction(Substitute.For<IKafkaProducer>(), cts.Cancel);
+            consumer.OnDefer = offset =>
+            {
+                Assert.Equal(result.TopicPartitionOffset, offset);
+                Assert.Equal(0, calls);
+                Assert.Equal(0, transaction.BeginCallCount);
+                consumer.Enqueue(null);
+                consumer.Enqueue(result);
+                consumer.OnNextConsume = () =>
+                {
+                    if (release)
+                    {
+                        consumer.ReleasePartitions(lost, result.TopicPartitionOffset);
+                        consumer.AssignPartitions(result.TopicPartition);
+                    }
+
+                    consumer.AssignPartitions(new TopicPartition("payments", new Partition(0)));
+                };
+            };
+            var services = new ServiceCollection().BuildServiceProvider();
+            var runtimeControl = Substitute.For<IConsumerRuntimeControl>();
+            runtimeControl.IsRunning.Returns(true);
+            var service = new KafkaConsumerBackgroundService(
+                new TopicRegistry(),
+                factory,
+                services.GetRequiredService<IServiceScopeFactory>(),
+                Substitute.For<IKafkaProducer>(),
+                new StubKafkaTransactionFactory(transaction),
+                new KafkaCorrelationContextAccessor(),
+                runtimeControl,
+                topologyRegistry,
+                NullLogger<KafkaConsumerBackgroundService>.Instance);
+
+            await InvokeExecuteAsync(service, cts.Token);
+
+            Assert.Equal(release ? [] : [result.TopicPartition], consumer.Resumed);
+            Assert.Equal(1, calls);
+            Assert.Equal(1, transaction.CommitCallCount);
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_AssignedStreamTaskRunsOnceAlongsideOrdinaryHandler()
+        {
+            using var cts = new CancellationTokenSource();
+            var ordinaryCalls = 0;
+            var streamCalls = 0;
+            var registry = new TopicRegistry();
+            ConsumerDelegate streamHandler = context =>
+            {
+                Assert.Equal(new StreamTaskId("orders-topology", 0), context.StreamTaskId);
+                streamCalls++;
+                return Task.CompletedTask;
+            };
+            registry.Add("orders", streamHandler, useKafkaTransactions: true);
+            registry.Add("orders", (Func<KafkaContext, Task>)(_ =>
+            {
+                ordinaryCalls++;
+                return Task.CompletedTask;
+            }));
+            var topologyRegistry = new StreamTopologyRegistry();
+            topologyRegistry.Add(new StreamTopologyDefinition(
+                "orders-topology",
+                [new StreamSourceNode("source", "orders", typeof(string), typeof(string))],
+                new StreamOperatorNode(
+                    "processor",
+                    StreamOperatorKind.Process,
+                    ["source"],
+                    [new StreamHandlerBinding("source", streamHandler)],
+                    [])));
+
+            var consumer = new StubKafkaConsumer(null, new ConsumeResult<byte[], byte[]>
+            {
+                Topic = "orders",
+                Partition = new Partition(0),
+                Offset = new Offset(1),
+                Message = new Message<byte[], byte[]>
+                {
+                    Key = "key"u8.ToArray(),
+                    Value = "value"u8.ToArray(),
+                    Headers = []
+                }
+            });
+            var transaction = new StubKafkaTransaction(Substitute.For<IKafkaProducer>(), cts.Cancel);
+            var services = new ServiceCollection().BuildServiceProvider();
+            var runtimeControl = Substitute.For<IConsumerRuntimeControl>();
+            runtimeControl.IsRunning.Returns(true);
+            var service = new KafkaConsumerBackgroundService(
+                registry,
+                new StubKafkaConsumerFactory(consumer, new TopicPartition("orders", new Partition(0))),
+                services.GetRequiredService<IServiceScopeFactory>(),
+                Substitute.For<IKafkaProducer>(),
+                new StubKafkaTransactionFactory(transaction),
+                new KafkaCorrelationContextAccessor(),
+                runtimeControl,
+                topologyRegistry,
+                NullLogger<KafkaConsumerBackgroundService>.Instance);
+
+            await InvokeExecuteAsync(service, cts.Token);
+
+            Assert.Equal(1, ordinaryCalls);
+            Assert.Equal(1, streamCalls);
+            Assert.Equal(1, transaction.BeginCallCount);
+            Assert.Equal(1, transaction.CommitCallCount);
+            Assert.Equal(0, consumer.CommitCallCount);
+        }
+
         [Fact]
         public async Task ExecuteAsync_WhenMessageValueIsInvalidJson_AndCatchAllHandlesIt_ShouldCommit()
         {
@@ -78,6 +220,7 @@ public class CatchAll : IConsumerMiddleware
                 new StubKafkaTransactionFactory(new UnusedKafkaTransaction()),
                 new KafkaCorrelationContextAccessor(),
                 runtimeControl,
+                new StreamTopologyRegistry(),
                 NullLogger<KafkaConsumerBackgroundService>.Instance);
 
             await InvokeExecuteAsync(service, cts.Token);
@@ -128,6 +271,7 @@ public class CatchAll : IConsumerMiddleware
                 transactionFactory,
                 new KafkaCorrelationContextAccessor(),
                 runtimeControl,
+                new StreamTopologyRegistry(),
                 NullLogger<KafkaConsumerBackgroundService>.Instance);
 
             await InvokeExecuteAsync(service, cts.Token);
@@ -172,6 +316,7 @@ public class CatchAll : IConsumerMiddleware
                 new StubKafkaTransactionFactory(transaction),
                 new KafkaCorrelationContextAccessor(),
                 runtimeControl,
+                new StreamTopologyRegistry(),
                 NullLogger<KafkaConsumerBackgroundService>.Instance);
 
             var exception = await Assert.ThrowsAsync<TargetInvocationException>(
@@ -230,6 +375,7 @@ public class CatchAll : IConsumerMiddleware
                 new StubKafkaTransactionFactory(transaction),
                 new KafkaCorrelationContextAccessor(),
                 runtimeControl,
+                new StreamTopologyRegistry(),
                 NullLogger<KafkaConsumerBackgroundService>.Instance);
 
             await InvokeExecuteAsync(service, cts.Token);
@@ -311,24 +457,68 @@ public class CatchAll : IConsumerMiddleware
             return (Task)method.Invoke(service, [cancellationToken])!;
         }
 
-        private sealed class StubKafkaConsumerFactory(StubKafkaConsumer consumer) : IKafkaConsumerFactory
+        private sealed class StubKafkaConsumerFactory(StubKafkaConsumer consumer, params TopicPartition[] assignments) : IKafkaConsumerFactory
         {
-            public IKafkaConsumer Create() => consumer;
+            public IKafkaConsumer Create(
+                Action<List<TopicPartition>> partitionsAssigned,
+                Action<List<TopicPartitionOffset>> partitionsRevoked,
+                Action<List<TopicPartitionOffset>> partitionsLost)
+            {
+                consumer.SetRebalanceCallbacks(partitionsAssigned, partitionsRevoked, partitionsLost, assignments);
+                return consumer;
+            }
         }
 
         private sealed class StubKafkaConsumer(Action? onCommit, params ConsumeResult<byte[], byte[]>[] results) : IKafkaConsumer
         {
             private readonly Queue<ConsumeResult<byte[], byte[]>?> _results = new(results);
             private readonly Action? _onCommit = onCommit;
+            private Action<List<TopicPartition>>? _partitionsAssigned;
+            private Action<List<TopicPartitionOffset>>? _partitionsRevoked;
+            private Action<List<TopicPartitionOffset>>? _partitionsLost;
+            private IReadOnlyList<TopicPartition> _assignments = [];
 
             public int CommitCallCount { get; private set; }
+            public Action<TopicPartitionOffset>? OnDefer { get; set; }
+            public List<TopicPartition> Resumed { get; } = [];
+
+            public void Defer(TopicPartitionOffset offset) => OnDefer!(offset);
+
+            public void Resume(TopicPartition partition) => Resumed.Add(partition);
+
+            public Action? OnNextConsume { get; set; }
+
+            public void Enqueue(ConsumeResult<byte[], byte[]>? result) => _results.Enqueue(result);
+
+            public void AssignPartitions(params TopicPartition[] partitions) => _partitionsAssigned!([.. partitions]);
+
+            public void ReleasePartitions(bool lost, params TopicPartitionOffset[] offsets)
+                => (lost ? _partitionsLost : _partitionsRevoked)!([.. offsets]);
 
             public void Subscribe(IEnumerable<string> topics)
             {
+                _partitionsAssigned?.Invoke([.. _assignments]);
+            }
+
+            public void SetRebalanceCallbacks(
+                Action<List<TopicPartition>> partitionsAssigned,
+                Action<List<TopicPartitionOffset>> partitionsRevoked,
+                Action<List<TopicPartitionOffset>> partitionsLost,
+                IReadOnlyList<TopicPartition> assignments)
+            {
+                _partitionsAssigned = partitionsAssigned;
+                _partitionsRevoked = partitionsRevoked;
+                _partitionsLost = partitionsLost;
+                _assignments = assignments;
             }
 
             public ConsumeResult<byte[], byte[]>? Consume(TimeSpan timeout)
-                => _results.Count == 0 ? null : _results.Dequeue();
+            {
+                var callbacks = OnNextConsume;
+                OnNextConsume = null;
+                callbacks?.Invoke();
+                return _results.Count == 0 ? null : _results.Dequeue();
+            }
 
             public void Commit(ConsumeResult<byte[], byte[]> result)
             {

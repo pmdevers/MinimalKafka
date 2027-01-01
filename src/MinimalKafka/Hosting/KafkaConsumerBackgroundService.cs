@@ -1,8 +1,10 @@
+using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
+using MinimalKafka.Stream;
 
 namespace MinimalKafka.Hosting;
 
@@ -14,6 +16,7 @@ internal sealed class KafkaConsumerBackgroundService(
     IKafkaTransactionFactory transactionFactory,
     IKafkaCorrelationContextAccessor correlationContextAccessor,
     IConsumerRuntimeControl runtimeControl,
+    StreamTopologyRegistry topologyRegistry,
     ILogger<KafkaConsumerBackgroundService> logger) : BackgroundService
 {
     private static readonly TimeSpan _consumePollingInterval = TimeSpan.FromMilliseconds(250);
@@ -24,16 +27,19 @@ internal sealed class KafkaConsumerBackgroundService(
     private readonly IKafkaTransactionFactory _transactionFactory = transactionFactory;
     private readonly IKafkaCorrelationContextAccessor _correlationContextAccessor = correlationContextAccessor;
     private readonly IConsumerRuntimeControl _runtimeControl = runtimeControl;
+    private readonly StreamTopologyRegistry _topologyRegistry = topologyRegistry;
+    private readonly StreamTaskManager _streamTasks = new(topologyRegistry);
+    private readonly HashSet<TopicPartition> _deferredPartitions = [];
     private readonly ILogger<KafkaConsumerBackgroundService> _logger = logger;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested && _registry.Topics.Count == 0)
+        while (!stoppingToken.IsCancellationRequested && !HasConfiguredTopics())
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100), stoppingToken).ConfigureAwait(false);
         }
 
-        if (_registry.Topics.Count == 0)
+        if (!HasConfiguredTopics())
         {
             return;
         }
@@ -55,6 +61,8 @@ internal sealed class KafkaConsumerBackgroundService(
                 {
                     if (consumer is not null)
                     {
+                        _streamTasks.CloseAll();
+                        _deferredPartitions.Clear();
                         consumer.Close();
                         consumer.Dispose();
                         consumer = null;
@@ -67,7 +75,10 @@ internal sealed class KafkaConsumerBackgroundService(
 
                 if (consumer is null)
                 {
-                    consumer = _consumerFactory.Create();
+                    consumer = _consumerFactory.Create(
+                        partitions => _streamTasks.Assign(partitions),
+                        ReleasePartitions,
+                        ReleasePartitions);
                     consumer.Subscribe(topics.Keys);
                     if (_logger.IsEnabled(LogLevel.Information))
                     {
@@ -75,6 +86,8 @@ internal sealed class KafkaConsumerBackgroundService(
                             Environment.NewLine + "  - " + string.Join(Environment.NewLine + "  - ", topics.Keys));
                     }
                 }
+
+                ResumeReadyPartitions(consumer);
 
                 var result = consumer.Consume(_consumePollingInterval);
                 if (result is null)
@@ -85,6 +98,12 @@ internal sealed class KafkaConsumerBackgroundService(
                 if (!topics.TryGetValue(result.Topic, out var registration))
                 {
                     _logger.LogWarning("Received a message for unmapped Kafka topic {Topic}.", result.Topic);
+                    continue;
+                }
+
+                if (_streamTasks.HasSource(result.Topic) && !_streamTasks.IsReady(result.TopicPartition))
+                {
+                    Defer(consumer, result);
                     continue;
                 }
 
@@ -105,7 +124,7 @@ internal sealed class KafkaConsumerBackgroundService(
                     StreamTransaction = registration.UsesKafkaTransactions ? transaction : null
                 };
 
-                var pipeline = ConsumerPipelineComposer.Compose(registration, scope.ServiceProvider);
+                var pipeline = CreatePipeline(registration, result, scope.ServiceProvider);
 
                 using var correlationScope = _correlationContextAccessor.BeginScope(context.CorrelationId);
                 if (registration.UsesKafkaTransactions)
@@ -114,6 +133,7 @@ internal sealed class KafkaConsumerBackgroundService(
                     try
                     {
                         await pipeline(context).ConfigureAwait(false);
+                        _streamTasks.PrepareCommit(result);
                         transaction.Commit(consumer, result);
                     }
                     catch
@@ -133,6 +153,7 @@ internal sealed class KafkaConsumerBackgroundService(
                 else
                 {
                     await pipeline(context).ConfigureAwait(false);
+                    _streamTasks.PrepareCommit(result);
                     consumer.Commit(result);
                 }
             }
@@ -153,12 +174,65 @@ internal sealed class KafkaConsumerBackgroundService(
         {
             if (consumer is not null)
             {
+                _streamTasks.CloseAll();
                 consumer.Close();
                 consumer.Dispose();
             }
 
             transaction?.Dispose();
         }
+    }
+
+    private void ReleasePartitions(List<TopicPartitionOffset> offsets)
+    {
+        var partitions = offsets.Select(offset => offset.TopicPartition).ToArray();
+        _streamTasks.Release(partitions);
+        _deferredPartitions.ExceptWith(partitions);
+    }
+
+    // Neither processed nor committed: the message is delivered again once its task exists.
+    private void Defer(IKafkaConsumer consumer, ConsumeResult<byte[], byte[]> result)
+    {
+        consumer.Defer(result.TopicPartitionOffset);
+        if (_deferredPartitions.Add(result.TopicPartition))
+        {
+            _logger.LogWarning(
+                "Paused {TopicPartition} until all co-partitioned stream sources are assigned to this consumer.",
+                result.TopicPartition);
+        }
+    }
+
+    private void ResumeReadyPartitions(IKafkaConsumer consumer)
+    {
+        foreach (var partition in _deferredPartitions.Where(_streamTasks.IsReady).ToArray())
+        {
+            consumer.Resume(partition);
+            _deferredPartitions.Remove(partition);
+        }
+    }
+
+    private ConsumerDelegate CreatePipeline(
+        TopicRegistration registration,
+        ConsumeResult<byte[], byte[]> result,
+        IServiceProvider services)
+    {
+        if (!_streamTasks.HasSource(result.Topic))
+        {
+            return ConsumerPipelineComposer.Compose(registration, services);
+        }
+
+        ConsumerDelegate streamHandler = context => _streamTasks.ProcessAsync(result, context);
+        var handler = registration.NonStreamHandler is null
+            ? streamHandler
+            : async context =>
+            {
+                var ordinary = registration.NonStreamHandler(context);
+                var stream = streamHandler(context);
+                await Task.WhenAll(ordinary, stream).ConfigureAwait(false);
+            };
+        var middleware = services.GetServices<MinimalKafka.Middleware.IConsumerMiddleware>()
+            .Concat(registration.Middleware.Select(create => create(services)));
+        return ConsumerPipelineComposer.Compose(handler, middleware);
     }
 
 
@@ -174,6 +248,28 @@ internal sealed class KafkaConsumerBackgroundService(
                     $"Topics '{topics[name].Topic}' and '{registration.Topic}' both resolve to Kafka topic '{name}'.");
             }
         }
+
+        foreach (var sourceTopic in _topologyRegistry.Topologies
+                     .SelectMany(topology => topology.Sources)
+                     .Select(source => source.Topic))
+        {
+            if (topics.TryGetValue(sourceTopic, out var registration))
+            {
+                registration.UsesKafkaTransactions = true;
+            }
+            else
+            {
+                topics.Add(sourceTopic, new TopicRegistration(sourceTopic, _ => Task.CompletedTask)
+                {
+                    UsesKafkaTransactions = true,
+                    NonStreamHandler = null
+                });
+            }
+        }
+
         return topics;
     }
+
+    private bool HasConfiguredTopics() =>
+        _registry.Topics.Count > 0 || _topologyRegistry.Topologies.Any(topology => topology.Sources.Count > 0);
 }
