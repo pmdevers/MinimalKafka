@@ -36,28 +36,7 @@ public sealed class StreamSourceBuilder<TKey, TValue>
     public void Into(Func<StreamContext, TKey, TValue, Task> processor)
     {
         ArgumentNullException.ThrowIfNull(processor);
-        Register(async context =>
-        {
-            await StoreCurrentMessageAsync(context).ConfigureAwait(false);
-
-            var key = await StreamSerialization.DeserializeAsync<TKey>(
-                context.RequestServices,
-                context.Key,
-                _topicName,
-                context.Headers,
-                context.Format,
-                context.CancellationToken).ConfigureAwait(false);
-
-            var value = await StreamSerialization.DeserializeAsync<TValue>(
-                context.RequestServices,
-                context.Value,
-                _topicName,
-                context.Headers,
-                context.Format,
-                context.CancellationToken).ConfigureAwait(false);
-
-            await processor(new StreamContext(context), key!, value!).ConfigureAwait(false);
-        });
+        RegisterStage(processor);
     }
 
     /// <summary>Registers branching behavior for the stream.</summary>
@@ -68,41 +47,26 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         var branches = new StreamBranchBuilder<TKey, TValue>();
         configure(branches);
 
-        Register(async context =>
+        var definitions = branches.Branches.ToArray();
+        var defaultHandler = branches.DefaultHandler;
+        if (definitions.Length == 0 && defaultHandler is null)
         {
-            await StoreCurrentMessageAsync(context).ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"Branch configuration for topic '{_topicName}' must define at least one branch or a default branch.");
+        }
 
-            var key = await StreamSerialization.DeserializeAsync<TKey>(
-                context.RequestServices,
-                context.Key,
-                _topicName,
-                context.Headers,
-                context.Format,
-                context.CancellationToken).ConfigureAwait(false);
-
-            var value = await StreamSerialization.DeserializeAsync<TValue>(
-                context.RequestServices,
-                context.Value,
-                _topicName,
-                context.Headers,
-                context.Format,
-                context.CancellationToken).ConfigureAwait(false);
-
-            var streamContext = new StreamContext(context);
-            foreach (var branch in branches.Branches)
+        RegisterStage(async (context, key, value) =>
+        {
+            var match = Array.Find(definitions, b => b.Predicate(key, value));
+            if (match is not null)
             {
-                if (!branch.Predicate(key!, value!))
-                {
-                    continue;
-                }
-
-                await branch.Handler(streamContext, key!, value!).ConfigureAwait(false);
+                await match.Handler(context, key, value).ConfigureAwait(false);
                 return;
             }
 
-            if (branches.DefaultHandler is not null)
+            if (defaultHandler is not null)
             {
-                await branches.DefaultHandler(streamContext, key!, value!).ConfigureAwait(false);
+                await defaultHandler(context, key, value).ConfigureAwait(false);
             }
         });
     }
@@ -114,10 +78,36 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         Register(context => StoreCurrentMessageAsync(context, topicName));
     }
 
+    // Stores the message, decodes key and value once, then runs the stage with a single StreamContext.
+    private void RegisterStage(Func<StreamContext, TKey, TValue, Task> stage)
+    {
+        var topicName = _topicName;
+        Func<KafkaContext, Task> handler = async context =>
+        {
+            await StoreCurrentMessageAsync(context).ConfigureAwait(false);
+
+            var key = await DecodeAsync<TKey>(context, context.Key, topicName).ConfigureAwait(false);
+            var value = await DecodeAsync<TValue>(context, context.Value, topicName).ConfigureAwait(false);
+
+            await stage(new StreamContext(context), key!, value!).ConfigureAwait(false);
+        };
+
+        _registry.Add(topicName, handler);
+    }
+
     private void Register(Func<KafkaContext, Task> handler)
     {
         _registry.Add(_topicName, handler);
     }
+
+    private static Task<T?> DecodeAsync<T>(KafkaContext context, byte[]? data, string topicName) =>
+        StreamSerialization.DeserializeAsync<T>(
+            context.RequestServices,
+            data,
+            topicName,
+            context.Headers,
+            context.Format,
+            context.CancellationToken);
 
     private string ResolveTopic(string topic)
     {
