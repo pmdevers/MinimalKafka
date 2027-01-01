@@ -46,7 +46,8 @@ public sealed class KafkaOptions
         {
             // Offsets are committed explicitly after a message is handled successfully.
             EnableAutoCommit = false,
-            EnableAutoOffsetStore = false
+            EnableAutoOffsetStore = false,
+            IsolationLevel = IsolationLevel.ReadCommitted
         };
         return config;
     }

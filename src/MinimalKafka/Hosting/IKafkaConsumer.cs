@@ -10,5 +10,8 @@ internal interface IKafkaConsumer : IDisposable
 
     void Commit(ConsumeResult<byte[], byte[]> result);
 
+    IConsumerGroupMetadata GroupMetadata =>
+        throw new NotSupportedException("This consumer does not expose group metadata for Kafka transactions.");
+
     void Close();
 }

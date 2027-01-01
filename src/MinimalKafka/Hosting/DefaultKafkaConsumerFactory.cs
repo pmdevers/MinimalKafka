@@ -66,6 +66,8 @@ internal sealed class KafkaConsumerAdapter(IConsumer<byte[], byte[]> innerConsum
 
     public void Commit(ConsumeResult<byte[], byte[]> result) => _innerConsumer.Commit(result);
 
+    public IConsumerGroupMetadata GroupMetadata => _innerConsumer.ConsumerGroupMetadata;
+
     public void Close() => _innerConsumer.Close();
 
     public void Dispose() => _innerConsumer.Dispose();

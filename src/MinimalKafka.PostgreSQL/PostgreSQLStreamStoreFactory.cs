@@ -39,6 +39,8 @@ internal sealed class PostgreSqlStreamStore(
 
     public ValueTask<byte[]?> FindByKeyAsync(ReadOnlySpan<byte> key) => new(FindAsync(key.ToArray()));
 
+    public ValueTask RemoveAsync(ReadOnlyMemory<byte> key) => new(RemoveAsyncCore(key.ToArray()));
+
     public async IAsyncEnumerable<byte[]> GetItems()
     {
         await initializer.EnsureInitializedAsync(CancellationToken.None).ConfigureAwait(false);
@@ -70,5 +72,15 @@ internal sealed class PostgreSqlStreamStore(
             .Where(x => x.StoreNamespace == options.StoreNamespace && x.Topic == TopicName && x.Key == key)
             .Select(x => x.Value)
             .SingleOrDefaultAsync().ConfigureAwait(false);
+    }
+
+    private async Task RemoveAsyncCore(byte[] key)
+    {
+        await initializer.EnsureInitializedAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var context = await contextFactory.CreateDbContextAsync().ConfigureAwait(false);
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM minimal_kafka.streams
+            WHERE store_namespace = {options.StoreNamespace} AND topic = {TopicName} AND key = {key}
+            """).ConfigureAwait(false);
     }
 }

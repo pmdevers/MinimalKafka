@@ -32,6 +32,8 @@ internal sealed class DeadLetterMiddleware(string deadLetterTopic, ILogger<DeadL
                 "Message at {Topic}[{Partition}]@{Offset} failed; sending to {DeadLetterTopic}.",
                 context.Topic, context.Partition, context.Offset, deadLetterTopic);
 
+            context.StreamTransaction?.Restart();
+
             var headers = new KafkaHeaders(context.Headers);
             headers.Set(OriginalTopicHeader, context.Topic);
             headers.Set(OriginalPartitionHeader, context.Partition.ToString());

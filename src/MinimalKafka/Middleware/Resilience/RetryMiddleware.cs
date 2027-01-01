@@ -44,6 +44,8 @@ internal sealed class RetryMiddleware(RetryOptions options, ILogger<RetryMiddlew
                     "Attempt {Attempt}/{MaxAttempts} for {Topic} failed; retrying in {Delay}.",
                     attempt, options.MaxAttempts, context.Topic, delay);
 
+                context.StreamTransaction?.Restart();
+
                 await Task.Delay(delay, context.CancellationToken).ConfigureAwait(false);
 
                 delay = TimeSpan.FromTicks(Math.Min(

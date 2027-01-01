@@ -11,13 +11,19 @@ namespace MinimalKafka.Stream;
 public sealed class StreamSourceBuilder<TKey, TValue>
 {
     private readonly IApplicationBuilder _builder;
-    private readonly TopicRegistry _registry;
+    private readonly TopicRegistry _topicRegistry;
+    private readonly StreamTopologyCompiler _topologyCompiler;
     private readonly string _topicName;
 
-    internal StreamSourceBuilder(IApplicationBuilder builder, TopicRegistry registry, string topicName)
+    internal StreamSourceBuilder(
+        IApplicationBuilder builder,
+        TopicRegistry topicRegistry,
+        StreamTopologyCompiler topologyCompiler,
+        string topicName)
     {
         _builder = builder;
-        _registry = registry;
+        _topicRegistry = topicRegistry;
+        _topologyCompiler = topologyCompiler;
         _topicName = topicName;
     }
 
@@ -26,17 +32,17 @@ public sealed class StreamSourceBuilder<TKey, TValue>
 
     /// <summary>Creates a key-based join against another topic.</summary>
     public StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> Join<TOtherKey, TOtherValue>(string topic) =>
-        new(_builder, _registry, _topicName, ResolveTopic(topic), innerJoin: false);
+        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: false);
 
     /// <summary>Creates an inner key-based join against another topic.</summary>
     public StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> InnerJoin<TOtherKey, TOtherValue>(string topic) =>
-        new(_builder, _registry, _topicName, ResolveTopic(topic), innerJoin: true);
+        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: true);
 
     /// <summary>Registers a terminal processor for the stream.</summary>
     public void Into(Func<StreamContext, TKey, TValue, Task> processor)
     {
         ArgumentNullException.ThrowIfNull(processor);
-        RegisterStage(processor);
+        RegisterStage(StreamOperatorKind.Process, processor);
     }
 
     /// <summary>Registers branching behavior for the stream.</summary>
@@ -55,7 +61,7 @@ public sealed class StreamSourceBuilder<TKey, TValue>
                 $"Branch configuration for topic '{_topicName}' must define at least one branch or a default branch.");
         }
 
-        RegisterStage(async (context, key, value) =>
+        RegisterStage(StreamOperatorKind.Branch, async (context, key, value) =>
         {
             var match = Array.Find(definitions, b => b.Predicate(key, value));
             if (match is not null)
@@ -68,23 +74,32 @@ public sealed class StreamSourceBuilder<TKey, TValue>
             {
                 await defaultHandler(context, key, value).ConfigureAwait(false);
             }
-        });
+        }, branches.OutputTopics);
     }
 
     /// <summary>Materializes the consumed messages into the specified store topic.</summary>
     public void ToTable(string topic)
     {
         var topicName = ResolveTopic(topic);
-        Register(context => StoreCurrentMessageAsync(context, topicName));
+        Register(StreamOperatorKind.Table, async context =>
+        {
+            _ = await StoreCurrentMessageAsync(context, topicName).ConfigureAwait(false);
+        }, [topic]);
     }
 
     // Stores the message, decodes key and value once, then runs the stage with a single StreamContext.
-    private void RegisterStage(Func<StreamContext, TKey, TValue, Task> stage)
+    private void RegisterStage(
+        StreamOperatorKind kind,
+        Func<StreamContext, TKey, TValue, Task> stage,
+        IReadOnlyList<string>? outputTopics = null)
     {
         var topicName = _topicName;
-        Func<KafkaContext, Task> handler = async context =>
+        ConsumerDelegate handler = async context =>
         {
-            await StoreCurrentMessageAsync(context).ConfigureAwait(false);
+            if (!await StoreCurrentMessageAsync(context).ConfigureAwait(false))
+            {
+                return;
+            }
 
             var key = await DecodeAsync<TKey>(context, context.Key, topicName).ConfigureAwait(false);
             var value = await DecodeAsync<TValue>(context, context.Value, topicName).ConfigureAwait(false);
@@ -92,12 +107,29 @@ public sealed class StreamSourceBuilder<TKey, TValue>
             await stage(new StreamContext(context), key!, value!).ConfigureAwait(false);
         };
 
-        _registry.Add(topicName, handler);
+        Register(kind, handler, outputTopics);
     }
 
-    private void Register(Func<KafkaContext, Task> handler)
+    private void Register(
+        StreamOperatorKind kind,
+        ConsumerDelegate handler,
+        IReadOnlyList<string>? outputTopics = null)
     {
-        _registry.Add(_topicName, handler);
+        var source = new StreamSourceNode(
+            "source-0",
+            _topicName,
+            typeof(TKey),
+            typeof(TValue));
+        var terminal = new StreamOperatorNode(
+            "operator-0",
+            kind,
+            [source.Id],
+            [new StreamHandlerBinding(source.Id, handler)],
+            outputTopics ?? []);
+        _topologyCompiler.Register(new StreamTopologyDefinition(
+            "pending",
+            [source],
+            terminal));
     }
 
     private static Task<T?> DecodeAsync<T>(KafkaContext context, byte[]? data, string topicName) =>
@@ -115,23 +147,33 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         return _builder.ApplicationServices.GetRequiredService<ITopicNamingConvention>().Apply(topic);
     }
 
-    internal static Task StoreCurrentMessageAsync(KafkaContext context)
+    internal static Task<bool> StoreCurrentMessageAsync(KafkaContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         return StoreCurrentMessageAsync(context, context.Topic);
     }
 
-    internal static async Task StoreCurrentMessageAsync(KafkaContext context, string topicName)
+    internal static async Task<bool> StoreCurrentMessageAsync(KafkaContext context, string topicName)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
 
-        if (context.Key is null || context.Value is null)
+        if (context.Key is null)
         {
-            return;
+            throw new InvalidOperationException(
+                $"Kafka message on topic '{context.Topic}' has no key; stream processing requires keyed messages.");
         }
 
         var storeFactory = context.RequestServices.GetRequiredService<IKafkaStoreFactory>();
         var store = storeFactory.GetStore(topicName);
+
+        if (context.Value is null)
+        {
+            await store.RemoveAsync(context.Key).ConfigureAwait(false);
+            return false;
+        }
+
         await store.AddOrUpdate(context.Key, context.Value).ConfigureAwait(false);
+        return true;
     }
 }

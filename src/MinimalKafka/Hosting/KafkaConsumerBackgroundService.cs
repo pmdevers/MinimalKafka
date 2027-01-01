@@ -11,6 +11,7 @@ internal sealed class KafkaConsumerBackgroundService(
     IKafkaConsumerFactory consumerFactory,
     IServiceScopeFactory scopeFactory,
     IKafkaProducer producer,
+    IKafkaTransactionFactory transactionFactory,
     IKafkaCorrelationContextAccessor correlationContextAccessor,
     IConsumerRuntimeControl runtimeControl,
     ILogger<KafkaConsumerBackgroundService> logger) : BackgroundService
@@ -20,6 +21,7 @@ internal sealed class KafkaConsumerBackgroundService(
     private readonly IKafkaConsumerFactory _consumerFactory = consumerFactory;
     private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
     private readonly IKafkaProducer _producer = producer;
+    private readonly IKafkaTransactionFactory _transactionFactory = transactionFactory;
     private readonly IKafkaCorrelationContextAccessor _correlationContextAccessor = correlationContextAccessor;
     private readonly IConsumerRuntimeControl _runtimeControl = runtimeControl;
     private readonly ILogger<KafkaConsumerBackgroundService> _logger = logger;
@@ -38,9 +40,15 @@ internal sealed class KafkaConsumerBackgroundService(
 
         var topics = ResolveTopics();
         IKafkaConsumer? consumer = null;
+        IKafkaTransaction? transaction = null;
 
         try
         {
+            if (topics.Values.Any(registration => registration.UsesKafkaTransactions))
+            {
+                transaction = _transactionFactory.Create();
+            }
+
             while (!stoppingToken.IsCancellationRequested)
             {
                 if (!_runtimeControl.IsRunning)
@@ -80,19 +88,53 @@ internal sealed class KafkaConsumerBackgroundService(
                     continue;
                 }
 
+                if (registration.UsesKafkaTransactions)
+                {
+                    transaction ??= _transactionFactory.Create();
+                }
+
                 await using var scope = _scopeFactory.CreateAsyncScope();
 
-                var context = new KafkaContext(result, _producer, scope.ServiceProvider, stoppingToken)
+                var context = new KafkaContext(
+                    result,
+                    registration.UsesKafkaTransactions ? transaction!.Producer : _producer,
+                    scope.ServiceProvider,
+                    stoppingToken)
                 {
-                    Format = registration.Format
+                    Format = registration.Format,
+                    StreamTransaction = registration.UsesKafkaTransactions ? transaction : null
                 };
 
                 var pipeline = ConsumerPipelineComposer.Compose(registration, scope.ServiceProvider);
 
                 using var correlationScope = _correlationContextAccessor.BeginScope(context.CorrelationId);
-                await pipeline(context).ConfigureAwait(false);
+                if (registration.UsesKafkaTransactions)
+                {
+                    transaction!.Begin();
+                    try
+                    {
+                        await pipeline(context).ConfigureAwait(false);
+                        transaction.Commit(consumer, result);
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            transaction.Abort();
+                        }
+                        catch (Exception abortException)
+                        {
+                            _logger.LogError(abortException, "Failed to abort Kafka stream transaction.");
+                        }
 
-                consumer.Commit(result);
+                        throw;
+                    }
+                }
+                else
+                {
+                    await pipeline(context).ConfigureAwait(false);
+                    consumer.Commit(result);
+                }
             }
         }
         catch (OperationCanceledException ex) when (stoppingToken.IsCancellationRequested)
@@ -114,6 +156,8 @@ internal sealed class KafkaConsumerBackgroundService(
                 consumer.Close();
                 consumer.Dispose();
             }
+
+            transaction?.Dispose();
         }
     }
 

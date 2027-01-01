@@ -15,7 +15,31 @@ internal sealed class KafkaProducerFactory(
     {
         var handlers = _options.Value.Handlers;
 
-        return new ProducerBuilder<byte[], byte[]>(_options.Value.CreateProducerConfig())
+        return BuildProducer(_options.Value.CreateProducerConfig(), handlers);
+    }
+
+    public IProducer<byte[], byte[]> CreateTransactional()
+    {
+        var config = _options.Value.CreateProducerConfig();
+        config.TransactionalId = $"MinimalKafka-{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        var handlers = _options.Value.Handlers;
+
+        var producer = BuildProducer(config, handlers);
+        try
+        {
+            producer.InitTransactions(TimeSpan.FromSeconds(60));
+            return producer;
+        }
+        catch
+        {
+            producer.Dispose();
+            throw;
+        }
+    }
+
+    private IProducer<byte[], byte[]> BuildProducer(ProducerConfig config, KafkaConsumerHandlers handlers)
+    {
+        return new ProducerBuilder<byte[], byte[]>(config)
             .SetKeySerializer(Serializers.ByteArray)
             .SetValueSerializer(Serializers.ByteArray)
             .SetErrorHandler((innerProducer, error) =>

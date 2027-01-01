@@ -10,6 +10,7 @@ namespace MinimalKafka.Stream;
 public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 {
     private readonly TopicRegistry _registry;
+    private readonly StreamTopologyCompiler _topologyCompiler;
     private readonly string _leftTopicName;
     private readonly string _rightTopicName;
     private readonly bool _innerJoin;
@@ -17,25 +18,34 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
     internal StreamJoinBuilder(
         IApplicationBuilder builder,
         TopicRegistry registry,
+        StreamTopologyCompiler topologyCompiler,
         string leftTopicName,
         string rightTopicName,
         bool innerJoin)
     {
         _ = builder;
         _registry = registry;
+        _topologyCompiler = topologyCompiler;
         _leftTopicName = leftTopicName;
         _rightTopicName = rightTopicName;
         _innerJoin = innerJoin;
     }
 
     /// <summary>Uses the Kafka message key as the join condition.</summary>
-    public KeyJoinedStreamBuilder OnKey() => new(_registry, _leftTopicName, _rightTopicName, _innerJoin);
+    public KeyJoinedStreamBuilder OnKey() =>
+        new(_registry, _topologyCompiler, _leftTopicName, _rightTopicName, _innerJoin);
 
     /// <summary>Uses a value predicate as the join condition.</summary>
     public PredicateJoinedStreamBuilder On(Func<TValue, TOtherValue, bool> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        return new PredicateJoinedStreamBuilder(_registry, _leftTopicName, _rightTopicName, _innerJoin, predicate);
+        return new PredicateJoinedStreamBuilder(
+            _registry,
+            _topologyCompiler,
+            _leftTopicName,
+            _rightTopicName,
+            _innerJoin,
+            predicate);
     }
 
     /// <summary>
@@ -44,17 +54,20 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
     public sealed class KeyJoinedStreamBuilder
     {
         private readonly TopicRegistry _registry;
+        private readonly StreamTopologyCompiler _topologyCompiler;
         private readonly string _leftTopicName;
         private readonly string _rightTopicName;
         private readonly bool _innerJoin;
 
         internal KeyJoinedStreamBuilder(
             TopicRegistry registry,
+            StreamTopologyCompiler topologyCompiler,
             string leftTopicName,
             string rightTopicName,
             bool innerJoin)
         {
             _registry = registry;
+            _topologyCompiler = topologyCompiler;
             _leftTopicName = leftTopicName;
             _rightTopicName = rightTopicName;
             _innerJoin = innerJoin;
@@ -76,27 +89,57 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 
         private void Register(Func<StreamContext, TKey, (TValue? Item1, TOtherValue? Item2), Task> processor)
         {
-            _registry.Add(_leftTopicName, (Func<KafkaContext, Task>)(async context =>
+            var leftSource = new StreamSourceNode(
+                "source-0",
+                _leftTopicName,
+                typeof(TKey),
+                typeof(TValue));
+            var rightSource = new StreamSourceNode(
+                "source-1",
+                _rightTopicName,
+                typeof(TOtherKey),
+                typeof(TOtherValue));
+
+            ConsumerDelegate leftHandler = async context =>
             {
-                await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
+                if (!await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false))
+                {
+                    return;
+                }
                 await InvokeProcessorAsync(
                     context,
                     currentTopic: _leftTopicName,
                     otherTopic: _rightTopicName,
                     useLeftCurrentValue: true,
                     processor).ConfigureAwait(false);
-            }));
+            };
 
-            _registry.Add(_rightTopicName, (Func<KafkaContext, Task>)(async context =>
+            ConsumerDelegate rightHandler = async context =>
             {
-                await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
+                if (!await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false))
+                {
+                    return;
+                }
                 await InvokeProcessorAsync(
                     context,
                     currentTopic: _rightTopicName,
                     otherTopic: _leftTopicName,
                     useLeftCurrentValue: false,
                     processor).ConfigureAwait(false);
-            }));
+            };
+
+            _topologyCompiler.Register(new StreamTopologyDefinition(
+                "pending",
+                [leftSource, rightSource],
+                new StreamOperatorNode(
+                    "operator-0",
+                    StreamOperatorKind.KeyJoin,
+                    [leftSource.Id, rightSource.Id],
+                    [
+                        new StreamHandlerBinding(leftSource.Id, leftHandler),
+                        new StreamHandlerBinding(rightSource.Id, rightHandler)
+                    ],
+                    [])));
         }
 
         private async Task InvokeProcessorAsync(
@@ -177,6 +220,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
     public sealed class PredicateJoinedStreamBuilder
     {
         private readonly TopicRegistry _registry;
+        private readonly StreamTopologyCompiler _topologyCompiler;
         private readonly string _leftTopicName;
         private readonly string _rightTopicName;
         private readonly bool _innerJoin;
@@ -184,12 +228,14 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 
         internal PredicateJoinedStreamBuilder(
             TopicRegistry registry,
+            StreamTopologyCompiler topologyCompiler,
             string leftTopicName,
             string rightTopicName,
             bool innerJoin,
             Func<TValue, TOtherValue, bool> predicate)
         {
             _registry = registry;
+            _topologyCompiler = topologyCompiler;
             _leftTopicName = leftTopicName;
             _rightTopicName = rightTopicName;
             _innerJoin = innerJoin;
@@ -222,9 +268,23 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
 
         private void Register(bool passKey, Func<StreamContext, TKey, (TValue? Item1, TOtherValue? Item2), Task> processor)
         {
-            _registry.Add(_leftTopicName, (Func<KafkaContext, Task>)(async context =>
+            var leftSource = new StreamSourceNode(
+                "source-0",
+                _leftTopicName,
+                typeof(TKey),
+                typeof(TValue));
+            var rightSource = new StreamSourceNode(
+                "source-1",
+                _rightTopicName,
+                typeof(TOtherKey),
+                typeof(TOtherValue));
+
+            ConsumerDelegate leftHandler = async context =>
             {
-                await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
+                if (!await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false))
+                {
+                    return;
+                }
                 await InvokeProcessorAsync(
                     context,
                     currentTopic: _leftTopicName,
@@ -232,11 +292,14 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                     useLeftCurrentValue: true,
                     passKey,
                     processor).ConfigureAwait(false);
-            }));
+            };
 
-            _registry.Add(_rightTopicName, (Func<KafkaContext, Task>)(async context =>
+            ConsumerDelegate rightHandler = async context =>
             {
-                await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false);
+                if (!await StreamSourceBuilder<TKey, TValue>.StoreCurrentMessageAsync(context).ConfigureAwait(false))
+                {
+                    return;
+                }
                 await InvokeProcessorAsync(
                     context,
                     currentTopic: _rightTopicName,
@@ -244,7 +307,20 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                     useLeftCurrentValue: false,
                     passKey,
                     processor).ConfigureAwait(false);
-            }));
+            };
+
+            _topologyCompiler.Register(new StreamTopologyDefinition(
+                "pending",
+                [leftSource, rightSource],
+                new StreamOperatorNode(
+                    "operator-0",
+                    StreamOperatorKind.PredicateJoin,
+                    [leftSource.Id, rightSource.Id],
+                    [
+                        new StreamHandlerBinding(leftSource.Id, leftHandler),
+                        new StreamHandlerBinding(rightSource.Id, rightHandler)
+                    ],
+                    [])));
         }
 
         private async Task InvokeProcessorAsync(

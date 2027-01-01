@@ -1,3 +1,4 @@
+using Confluent.Kafka;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -40,6 +41,7 @@ public class MinimalKafkaExtensionsTests
         var kafkaBuilder = serviceProvider.GetRequiredService<IOptions<KafkaOptions>>();
         Assert.Equal("TestClient", kafkaBuilder.Value.CreateProducerConfig().ClientId);
         Assert.Equal("TestGroup", kafkaBuilder.Value.CreateConsumerConfig().GroupId);
+        Assert.Equal(IsolationLevel.ReadCommitted, kafkaBuilder.Value.CreateConsumerConfig().IsolationLevel);
     }
 
     [Fact]
@@ -110,6 +112,10 @@ public class MinimalKafkaExtensionsTests
 //    public ValueTask<byte[]?> FindByKeyAsync(ReadOnlySpan<byte> key)
 //    {
 //        return ValueTask.FromResult<byte[]?>(null);
+//    }
+//    public ValueTask RemoveAsync(ReadOnlyMemory<byte> key)
+//    {
+//        return ValueTask.CompletedTask;
 //    }
 //    public async IAsyncEnumerable<byte[]> GetItems()
 //    {

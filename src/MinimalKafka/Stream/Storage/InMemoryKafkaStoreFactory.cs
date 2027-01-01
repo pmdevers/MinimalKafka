@@ -40,6 +40,12 @@ internal sealed class InMemoryKafkaStoreFactory(IServiceProvider serviceProvider
             return ValueTask.FromResult(_items.TryGetValue(serializedKey, out var value) ? value : null);
         }
 
+        public ValueTask RemoveAsync(ReadOnlyMemory<byte> key)
+        {
+            _items.TryRemove(Convert.ToBase64String(key.Span), out _);
+            return ValueTask.CompletedTask;
+        }
+
 #pragma warning disable CS1998
         public async IAsyncEnumerable<byte[]> GetItems()
         {

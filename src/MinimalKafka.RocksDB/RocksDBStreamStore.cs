@@ -25,6 +25,12 @@ internal sealed class RocksDBStreamStore(
         return ValueTask.FromResult<byte[]?>(result);
     }
 
+    public ValueTask RemoveAsync(ReadOnlyMemory<byte> key)
+    {
+        db.Remove(key.ToArray(), cfHandle);
+        return ValueTask.CompletedTask;
+    }
+
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
     public async IAsyncEnumerable<byte[]> GetItems()
     {

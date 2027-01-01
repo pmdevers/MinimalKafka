@@ -24,6 +24,8 @@ public sealed class TopicRegistration(string topic, ConsumerDelegate handler)
     /// Gets or sets the format string.
     /// </summary>
     public string? Format { get; set; }
+
+    internal bool UsesKafkaTransactions { get; set; }
     /// <summary>
     /// Gets the list of middleware components associated with the current instance.
     /// </summary>
@@ -48,16 +50,24 @@ internal sealed class TopicRegistry : ITopicRegistry
 
     public IReadOnlyDictionary<string, TopicRegistration> Topics => _topics;
 
-    public TopicRegistration Add(string topic, Delegate handler)
+    public TopicRegistration Add(string topic, Delegate handler) =>
+        Add(topic, handler, useKafkaTransactions: false);
+
+    public TopicRegistration Add(string topic, Delegate handler, bool useKafkaTransactions)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
         ArgumentNullException.ThrowIfNull(handler);
         var newHandler = HandlerAdapter.Create(handler);
+        var newRegistration = new TopicRegistration(topic, newHandler)
+        {
+            UsesKafkaTransactions = useKafkaTransactions
+        };
 
-        if (!_topics.TryAdd(topic, new TopicRegistration(topic, newHandler)))
+        if (!_topics.TryAdd(topic, newRegistration))
         {
             var existingRegistration = _topics[topic];
             var existingHandler = existingRegistration.Handler;
+            existingRegistration.UsesKafkaTransactions |= useKafkaTransactions;
 
             // Wrap both delegates to execute simultaneously
             async Task combinedHandler(KafkaContext context)

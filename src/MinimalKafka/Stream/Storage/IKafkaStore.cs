@@ -17,6 +17,9 @@ public interface IKafkaStore
     /// <summary>Finds a stored value by its serialized key.</summary>
     ValueTask<byte[]?> FindByKeyAsync(ReadOnlySpan<byte> key);
 
+    /// <summary>Removes the value associated with the specified serialized key, if present.</summary>
+    ValueTask RemoveAsync(ReadOnlyMemory<byte> key);
+
     /// <summary>Returns all stored values for the topic.</summary>
     IAsyncEnumerable<byte[]> GetItems();
 }

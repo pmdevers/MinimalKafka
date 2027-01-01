@@ -26,6 +26,28 @@ internal sealed class KafkaMessageProducer(
         string? format = null,
         CancellationToken cancellationToken = default)
     {
+        return await ProduceAsyncCore(
+            _producer,
+            topic,
+            key,
+            value,
+            headers,
+            format,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal IKafkaProducer CreateTransactionalProducer(IProducer<byte[], byte[]> producer) =>
+        new TransactionalKafkaProducer(this, producer);
+
+    private async Task<DeliveryResult<byte[], byte[]>> ProduceAsyncCore<TKey, TValue>(
+        IProducer<byte[], byte[]> producer,
+        string topic,
+        TKey key,
+        TValue value,
+        KafkaHeaders? headers,
+        string? format,
+        CancellationToken cancellationToken)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(value);
@@ -71,16 +93,18 @@ internal sealed class KafkaMessageProducer(
         var context = new ProducerContext(topicName, keyPayload, payload, messageHeaders, cancellationToken);
 
         await using var scope = scopeFactory.CreateAsyncScope();
-        var pipeline = ProducerPipelineComposer.Compose(PublishAsync, scope.ServiceProvider);
+        var pipeline = ProducerPipelineComposer.Compose(
+            context => PublishAsync(producer, context),
+            scope.ServiceProvider);
 
         await pipeline(context).ConfigureAwait(false);
         return context.DeliveryResult
             ?? throw new InvalidOperationException("Producer middleware completed without publishing the message.");
     }
 
-    private async Task PublishAsync(ProducerContext context)
+    private async Task PublishAsync(IProducer<byte[], byte[]> producer, ProducerContext context)
     {
-        context.DeliveryResult = await _producer.ProduceAsync(
+        context.DeliveryResult = await producer.ProduceAsync(
             context.Topic,
             new Message<byte[], byte[]>
             {
@@ -98,6 +122,27 @@ internal sealed class KafkaMessageProducer(
                 context.DeliveryResult.Partition,
                 context.DeliveryResult.Offset);
         }
+    }
+
+    private sealed class TransactionalKafkaProducer(
+        KafkaMessageProducer messageProducer,
+        IProducer<byte[], byte[]> producer) : IKafkaProducer
+    {
+        public Task<DeliveryResult<byte[], byte[]>> ProduceAsync<TKey, TValue>(
+            string topic,
+            TKey key,
+            TValue value,
+            KafkaHeaders? headers = null,
+            string? format = null,
+            CancellationToken cancellationToken = default) =>
+            messageProducer.ProduceAsyncCore(
+                producer,
+                topic,
+                key,
+                value,
+                headers,
+                format,
+                cancellationToken);
     }
 
     public void Dispose()

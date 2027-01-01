@@ -42,10 +42,14 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
 
         await store.AddOrUpdate(key, "first"u8.ToArray());
         await store.AddOrUpdate(key, "second"u8.ToArray());
+        await otherTopic.AddOrUpdate(key, "other-topic"u8.ToArray());
+        await otherNamespace.AddOrUpdate(key, "other-namespace"u8.ToArray());
 
         Assert.Equal("second", Encoding.UTF8.GetString((await store.FindByKeyAsync(key))!));
-        Assert.Null(await otherTopic.FindByKeyAsync(key));
-        Assert.Null(await otherNamespace.FindByKeyAsync(key));
+        await store.RemoveAsync(key);
+        Assert.Null(await store.FindByKeyAsync(key));
+        Assert.Equal("other-topic", Encoding.UTF8.GetString((await otherTopic.FindByKeyAsync(key))!));
+        Assert.Equal("other-namespace", Encoding.UTF8.GetString((await otherNamespace.FindByKeyAsync(key))!));
         var items = new List<byte[]>();
         await foreach (var item in store.GetItems())
         {

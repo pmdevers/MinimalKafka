@@ -49,6 +49,20 @@ public class StreamStore_Tests
     }
 
     [Fact]
+    public async Task RemoveAsync_DeletesKey()
+    {
+        using var fixture = new StoreFixture();
+        using var provider = fixture.CreateProvider();
+        var store = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("test");
+        var key = "key"u8.ToArray();
+        await store.AddOrUpdate(key, "value"u8.ToArray());
+
+        await store.RemoveAsync(key);
+
+        Assert.Null(await store.FindByKeyAsync(key));
+    }
+
+    [Fact]
     public async Task GetItems_ReturnsOnlyCurrentValuesForTheTopic()
     {
         using var fixture = new StoreFixture();

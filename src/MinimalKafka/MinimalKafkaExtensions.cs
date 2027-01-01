@@ -34,12 +34,15 @@ public static class MinimalKafkaExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IKafkaSerializer, JsonMessageSerializer>());
             services.TryAddSingleton<ITopicNamingConvention, TopicNamingConvention>();
             services.TryAddSingleton<TopicRegistry>();
+            services.TryAddSingleton<StreamTopologyRegistry>();
+            services.TryAddSingleton<StreamTopologyCompiler>();
             services.TryAddSingleton<ConsumerRuntimeControl>();
             services.TryAddSingleton<IConsumerRuntimeControl>(x => x.GetRequiredService<ConsumerRuntimeControl>());
             services.TryAddSingleton<IKafkaStoreFactory, InMemoryKafkaStoreFactory>();
             services.TryAddSingleton<IKafkaCorrelationContextAccessor, KafkaCorrelationContextAccessor>();
             services.TryAddSingleton<IKafkaProducerFactory, KafkaProducerFactory>();
             services.TryAddSingleton<IKafkaProducer, KafkaMessageProducer>();
+            services.TryAddSingleton<IKafkaTransactionFactory, KafkaTransactionFactory>();
             services.TryAddSingleton<IKafkaConsumerFactory, DefaultKafkaConsumerFactory>();
             services.AddHostedService<KafkaConsumerBackgroundService>();
             AggregateOutboxExtensions.AddDispatcher(services);

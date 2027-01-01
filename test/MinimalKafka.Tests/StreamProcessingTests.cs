@@ -25,6 +25,77 @@ public class StreamProcessingTests
     }
 
     [Fact]
+    public void MapStream_Into_ShouldCompileTypedSourceAndProcessorNodes()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+
+        app.MapStream<Guid, OrderCreated>("orders")
+            .Into((_, _, _) => Task.CompletedTask);
+
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Should().ContainSingle().Subject;
+        topology.Sources.Should().ContainSingle();
+        topology.Sources[0].Topic.Should().Be("orders");
+        topology.Sources[0].KeyType.Should().Be<Guid>();
+        topology.Sources[0].ValueType.Should().Be<OrderCreated>();
+        topology.Operator.Kind.Should().Be(StreamOperatorKind.Process);
+        topology.Operator.InputSourceIds.Should().ContainSingle().Which.Should().Be(topology.Sources[0].Id);
+        topology.Operator.Handlers.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void StreamTopologyCompiler_ShouldAssignStableLocalNodeIds()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+
+        app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
+        app.MapStream<Guid, PaymentReceived>("payments").Into((_, _, _) => Task.CompletedTask);
+
+        var topologies = provider.GetRequiredService<StreamTopologyRegistry>().Topologies;
+        topologies.Select(topology => topology.Id).Should().Equal("topology-1", "topology-2");
+        topologies.Select(topology => topology.Sources.Single().Id).Should().OnlyContain(id => id == "source-0");
+        topologies.Select(topology => topology.Operator.Id).Should().OnlyContain(id => id == "operator-0");
+    }
+
+    [Fact]
+    public void StreamTopologyCompiler_ShouldRejectOperatorsWithUnknownSources()
+    {
+        var provider = BuildServiceProvider(out _);
+        var compiler = provider.GetRequiredService<StreamTopologyCompiler>();
+        var topicRegistry = provider.GetRequiredService<TopicRegistry>();
+        var source = new StreamSourceNode("source", "orders", typeof(Guid), typeof(OrderCreated));
+        var topology = new StreamTopologyDefinition(
+            "topology",
+            [source],
+            new StreamOperatorNode(
+                "processor",
+                StreamOperatorKind.Process,
+                ["missing-source"],
+                [new StreamHandlerBinding("source", _ => Task.CompletedTask)],
+                []));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => compiler.Register(topology));
+
+        Assert.Contains("invalid or duplicate source", exception.Message);
+        Assert.Empty(topicRegistry.GetTopics());
+        Assert.Empty(provider.GetRequiredService<StreamTopologyRegistry>().Topologies);
+    }
+
+    [Fact]
+    public void MapStream_ToTable_ShouldCompileTableSinkNode()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+
+        app.MapStream<Guid, OrderCreated>("orders").ToTable("order-table");
+
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Should().ContainSingle().Subject;
+        topology.Operator.Kind.Should().Be(StreamOperatorKind.Table);
+        topology.Operator.OutputTopics.Should().ContainSingle().Which.Should().Be("order-table");
+    }
+
+    [Fact]
     public async Task MapStream_Into_ShouldPersistStateAndInvokeProcessor()
     {
         var provider = BuildServiceProvider(out _);
@@ -61,6 +132,11 @@ public class StreamProcessingTests
                 return Task.CompletedTask;
             });
 
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Should().ContainSingle().Subject;
+        topology.Sources.Select(source => source.Topic).Should().BeEquivalentTo(["orders", "payments"]);
+        topology.Operator.Kind.Should().Be(StreamOperatorKind.KeyJoin);
+        topology.Operator.Handlers.Should().HaveCount(2);
+
         await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
         await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", PaymentReceived.Sample.OrderId, PaymentReceived.Sample));
 
@@ -90,6 +166,10 @@ public class StreamProcessingTests
                 results.Add((key, value.Item1, value.Item2, context.TopicName));
                 return Task.CompletedTask;
             });
+
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Should().ContainSingle().Subject;
+        topology.Operator.Kind.Should().Be(StreamOperatorKind.PredicateJoin);
+        topology.Operator.Handlers.Should().HaveCount(2);
 
         var order = new ValueJoinedOrder(Guid.Parse("44444444-4444-4444-4444-444444444444"), "customer-a");
         var payment = new ValueJoinedPayment(Guid.Parse("55555555-5555-5555-5555-555555555555"), "customer-a", 25m);
@@ -224,6 +304,10 @@ public class StreamProcessingTests
                 branches.DefaultBranch("standard-orders");
             });
 
+        var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Should().ContainSingle().Subject;
+        topology.Operator.Kind.Should().Be(StreamOperatorKind.Branch);
+        topology.Operator.OutputTopics.Should().BeEquivalentTo(["priority-orders", "standard-orders"]);
+
         await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
         await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", RoutedOrder.Standard.Id, RoutedOrder.Standard));
 
@@ -234,6 +318,82 @@ public class StreamProcessingTests
         producer.Messages[1].Topic.Should().Be("standard-orders");
         producer.Messages[1].Key.Should().Be(RoutedOrder.Standard.Id);
         producer.Messages[1].Value.Should().Be(RoutedOrder.Standard);
+    }
+
+    [Fact]
+    public async Task MapStream_Branch_ShouldRouteOnlyToFirstMatchingBranch()
+    {
+        var provider = BuildServiceProvider(out var producer);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var registry = provider.GetRequiredService<TopicRegistry>();
+
+        app.MapStream<Guid, RoutedOrder>("orders")
+            .Branch(branches =>
+            {
+                branches.Branch((_, _) => true).To("first");
+                branches.Branch((_, _) => true).To("second");
+                branches.DefaultBranch("default");
+            });
+
+        await registry.Topics["orders"].Handler(
+            await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
+
+        producer.Messages.Should().ContainSingle();
+        producer.Messages[0].Topic.Should().Be("first");
+    }
+
+    [Fact]
+    public async Task MapStream_Into_ShouldDeleteStoredValueAndSkipProcessorForTombstone()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        var processorCalls = 0;
+        app.MapStream<Guid, OrderCreated>("orders")
+            .Into((_, _, _) =>
+            {
+                processorCalls++;
+                return Task.CompletedTask;
+            });
+
+        var key = OrderCreated.Sample.Id;
+        await registry.Topics["orders"].Handler(
+            await CreateContextAsync(provider, "orders", key, OrderCreated.Sample));
+        await registry.Topics["orders"].Handler(
+            await CreateTombstoneContextAsync(provider, "orders", key));
+
+        var keyBytes = await SerializeAsync(provider, "orders", key, new KafkaHeaders());
+        var store = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
+        Assert.Null(await store.FindByKeyAsync(keyBytes));
+        Assert.Equal(1, processorCalls);
+    }
+
+    [Fact]
+    public async Task MapStream_Into_ShouldThrowForNullKey()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
+        var value = await SerializeAsync(provider, "orders", OrderCreated.Sample, new KafkaHeaders());
+        var context = new KafkaContext(
+            new ConsumeResult<byte[], byte[]>
+            {
+                Topic = "orders",
+                Message = new Message<byte[], byte[]>
+                {
+                    Key = null!,
+                    Value = value,
+                    Headers = []
+                }
+            },
+            provider.GetRequiredService<IKafkaProducer>(),
+            provider,
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => registry.Topics["orders"].Handler(context));
+        Assert.Contains("has no key", exception.Message);
     }
 
     private static ServiceProvider BuildServiceProvider(out TestKafkaProducer producer)
@@ -263,6 +423,29 @@ public class StreamProcessingTests
                 {
                     Key = keyBytes,
                     Value = valueBytes,
+                    Headers = headers.AsConfluentHeaders()
+                }
+            },
+            provider.GetRequiredService<IKafkaProducer>(),
+            provider,
+            CancellationToken.None);
+    }
+
+    private static async Task<KafkaContext> CreateTombstoneContextAsync<TKey>(
+        IServiceProvider provider,
+        string topic,
+        TKey key)
+    {
+        var headers = new KafkaHeaders();
+        var keyBytes = await SerializeAsync(provider, topic, key, headers);
+        return new KafkaContext(
+            new ConsumeResult<byte[], byte[]>
+            {
+                Topic = topic,
+                Message = new Message<byte[], byte[]>
+                {
+                    Key = keyBytes,
+                    Value = null!,
                     Headers = headers.AsConfluentHeaders()
                 }
             },
