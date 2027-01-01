@@ -118,6 +118,59 @@ public sealed class StreamTaskManagerTests
         Assert.True(manager.IsReady(left));
     }
 
+    [Fact]
+    public async Task Processing_DoesNotExposeTaskStoreToConcurrentOrdinaryHandler()
+    {
+        var streamStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ordinaryFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registry = new StreamTopologyRegistry();
+        registry.Add(new StreamTopologyDefinition(
+            "topology",
+            [new StreamSourceNode("source", "orders", typeof(string), typeof(string))],
+            new StreamOperatorNode(
+                "processor",
+                StreamOperatorKind.Process,
+                ["source"],
+                [new StreamHandlerBinding("source", async _ =>
+                {
+                    streamStarted.SetResult();
+                    await ordinaryFinished.Task;
+                })],
+                [])));
+        var manager = new StreamTaskManager(registry);
+        var partition = new TopicPartition("orders", new Partition(0));
+        manager.Assign([partition]);
+        var result = new ConsumeResult<byte[], byte[]>
+        {
+            Topic = partition.Topic,
+            Partition = partition.Partition,
+            Message = new Message<byte[], byte[]> { Key = "key"u8.ToArray(), Value = "value"u8.ToArray(), Headers = [] }
+        };
+        var services = new ServiceCollection();
+        services.AddMinimalKafka();
+        using var provider = services.BuildServiceProvider();
+        var context = new KafkaContext(result, Substitute.For<IKafkaProducer>(), provider, CancellationToken.None);
+        IKafkaStore? ordinaryStore = null;
+
+        async Task OrdinaryHandler()
+        {
+            await streamStarted.Task;
+            try
+            {
+                ordinaryStore = new StreamContext(context).GetTopicStore("orders");
+            }
+            finally
+            {
+                ordinaryFinished.SetResult();
+            }
+        }
+
+        await Task.WhenAll(OrdinaryHandler(), manager.ProcessAsync(result, context));
+
+        Assert.Same(provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders"), ordinaryStore);
+        Assert.Null(context.StreamTaskId);
+    }
+
     private static async Task ProcessAsync(StreamTaskManager manager, TopicPartition partition)
     {
         var result = new ConsumeResult<byte[], byte[]>

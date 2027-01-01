@@ -58,7 +58,14 @@ public sealed class KafkaContext(
 
     internal IKafkaTransaction? StreamTransaction { get; set; }
 
-    internal StreamTaskId? StreamTaskId { get; set; }
+    // Ordinary and stream handlers can run concurrently with the same KafkaContext.
+    private readonly AsyncLocal<StreamTaskId?> _streamTaskId = new();
+
+    internal StreamTaskId? StreamTaskId
+    {
+        get => _streamTaskId.Value;
+        set => _streamTaskId.Value = value;
+    }
 }
 
 /// <summary>Configures Kafka consumption and production. Features are added as extension methods on this builder.</summary>

@@ -19,10 +19,11 @@ the source topics, operator kind, and declared outputs, so adding an unrelated r
 identity. Definitions with the same fingerprint belong to the same task group. Validation rejects
 missing/duplicate source references and handler bindings that do not match the operator inputs.
 
-`StreamTopologyCompiler` currently registers each node's input handlers with `TopicRegistry` as a transitional
-backend. This preserves current execution behavior while the topology model is established. The partition-task
-runtime should consume the topology definitions directly and replace this adapter; task scheduling and state
-restoration are not implemented by this model alone.
+`StreamTopologyCompiler` also registers input handlers with `TopicRegistry` as a transitional adapter. The
+consumer runtime dispatches stream records through `StreamTaskManager` instead, while retaining ordinary topic
+handlers. A task is identified by topology ID and partition. A multi-source task becomes ready only when every
+source's corresponding partition is assigned locally; otherwise the consumer pauses and rewinds that input.
+An incompatible or incomplete assignment can therefore leave a join paused indefinitely.
 
 ## Semantics to preserve
 
@@ -30,5 +31,28 @@ restoration are not implemented by this model alone.
 - Stream input tombstones remove the keyed state and skip typed processing; null keys are rejected.
 - Existing fluent API call sites remain unchanged. Intentional behavior changes must be documented and tested.
 
+## Current support and gaps
+
+| Capability | MinimalKafka status | Kafka Streams / Streamiz comparison |
+| --- | --- | --- |
+| Typed processing and branching | Supported by the current fluent API; branching is first-match. | Both provide topology DSLs; APIs and operators differ. |
+| Partition tasks | Implemented for assigned source partitions; broker-backed reassignment is not yet verified. | Partition-based task execution is a core capability. |
+| Local state | In-memory, RocksDB, and PostgreSQL stores are isolated by task and store name. Legacy unscoped access remains. | Both provide managed state stores with recovery facilities. |
+| Key and predicate joins | Local task-partition state only; join sources must be assigned together. Predicate matches in other partitions are not found. | Richer join and repartitioning capabilities; semantics depend on the operator. |
+| Shared tables | Not supported across independent topology IDs; `GetTopicStore` accesses the current task's store. | Table and global-table capabilities are more extensive. |
+| State recovery | Restore-only store operations exist; changelog production, replay and restoration before processing do not. | Changelog-backed state recovery is supported. |
+| Transactions | Kafka output and input offsets are transactional; local state mutations are not atomic with them. | Stateful exactly-once support is available subject to each engine's configuration and guarantees. |
+| Event-time windows | Not implemented. | Windowed operations are available; supported variants differ. |
+| Topology testing | An internal brokerless test driver exercises compiled task handlers and state; broker-backed recovery tests are pending. | Dedicated topology testing facilities are available. |
+
 Task ownership, changelog-backed state restoration, event-time windows, and atomic state/output/offset commits are
-separate engine responsibilities tracked by the linked implementation issues.
+tracked by the linked implementation issues. Identical source/operator/output fingerprints currently share a
+task identity, so independent registrations with the same shape can share stores; the fingerprint does not
+include delegate identity or key/value types.
+
+## Testing
+
+Run the brokerless driver tests with
+`dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj --filter FullyQualifiedName~TopologyTestDriverTests`.
+The driver invokes the task manager directly with an in-memory store and recording producer. It does not model
+Kafka consumer polling, middleware, offset commits, transactions, changelog restoration, or broker rebalances.
