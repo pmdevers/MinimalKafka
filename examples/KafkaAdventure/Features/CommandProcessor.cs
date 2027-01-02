@@ -1,5 +1,5 @@
-﻿using KafkaAdventure.Domain;
-using Microsoft.AspNetCore.SignalR;
+﻿using KafkaAdventure.Configuration;
+using KafkaAdventure.Domain;
 using MinimalKafka.Stream;
 
 namespace KafkaAdventure.Features;
@@ -9,19 +9,17 @@ public static class CommandProcessor
     public static void MapCommand<TBuilder>(this TBuilder builder)
         where TBuilder : IApplicationBuilder
     {
-        builder.MapStream<Guid, AppCommand>("game-commands")
+        AdventureRecovery.NameIfEnabled(builder, builder.MapStream<Guid, AppCommand>("game-commands"), "adventure-commands")
             .Branch(x =>
             {
-                x.Branch((k, v) => v.Command == Commands.Help).To("game-help");
-                x.Branch((k, v) => v.Command == Commands.Go).To("game-go");
-                x.Branch((k, v) => v.Command == Commands.Look).To("game-look");
-                x.Branch((k, v) => v.Command == Commands.Inventory).To("game-inventory");
-                x.Branch((k, v) => v.Command == Commands.Echo).To("game-echo");
-                x.DefaultBranch(async (c, k, v) =>
-                {
-                    var hub = c.RequestServices.GetRequiredService<IHubContext<InputHub>>();
-                    await hub.Clients.Group(k.ToString()).SendAsync("ReceiveMessage", "Unknown Command");
-                });
+                x.Branch((_, value) => value.Command is Commands.Go or Commands.Look or Commands.Take or Commands.Say
+                        or Commands.Inventory or Commands.Help or Commands.Echo,
+                    (context, playerId, command) =>
+                        context.ProduceAsync(AdventureProcessor.Topic, AdventureProcessor.Key,
+                            new AdventureEvent(null, playerId, command)));
+                x.DefaultBranch((context, playerId, command) =>
+                    context.ProduceAsync("game-response", playerId,
+                        new AppResponse(command.Command, "Unknown Command")));
             });
     }
 }

@@ -2,252 +2,183 @@
   {
     "id": 1,
     "name": "Chained Monastery",
-    "description": "A ruined place of worship, its halls lined with rusted chains. An ominous altar rests at the center of a secret chamber, whispering dark truths.",
-    "exits": {
-      "north": "Monastery Library",
-      "south": "Underground Cells",
-      "east": "Abandoned Courtyard",
-      "west": "Hall of Chains"
-    }
+    "description": "A silent bell hangs above the ruined monastery. An inscription promises that the lost Bell of Dawn will answer the three words hidden in the library, the well, and the observatory. Find the final chamber and speak them in that order.",
+    "exits": { "north": 4, "south": 5, "east": 3, "west": 2 }
   },
   {
     "id": 2,
     "name": "Hall of Chains",
-    "description": "A corridor where shackles still hang from the walls.",
-    "exits": {
-      "east": "Chained Monastery"
-    }
+    "description": "Rusty chains hang from the ceiling, each holding a small empty bell. A draft carries a distant chime.",
+    "items": ["old lantern"],
+    "exits": { "east": 1 }
   },
   {
     "id": 3,
     "name": "Abandoned Courtyard",
-    "description": "Overgrown with weeds, an old statue of a forgotten deity stands here.",
-    "exits": {
-      "west": "Chained Monastery",
-      "north": "Silent Chapel"
-    }
+    "description": "Weeds curl around a statue pointing toward the silent chapel. A broken arch leads east to the stables.",
+    "exits": { "west": 1, "north": 6, "east": 17 }
   },
   {
     "id": 4,
     "name": "Monastery Library",
-    "description": "Ancient texts warn of something beneath the land.",
-    "exits": {
-      "south": "Chained Monastery",
-      "north": "Bell Tower"
-    }
+    "description": "A surviving page reads: 'First, REMEMBER what the bell was made to protect.' The rest has faded.",
+    "exits": { "south": 1, "north": 7 }
   },
   {
     "id": 5,
     "name": "Underground Cells",
-    "description": "Holding cells filled with skeletal remains.",
-    "exits": {
-      "north": "Chained Monastery",
-      "south": "The Hidden Crypt"
-    }
+    "description": "Open cell doors sway in a breeze from below. Someone carved a map of the crypt into the stone.",
+    "exits": { "north": 1, "south": 8 }
   },
   {
     "id": 6,
     "name": "Silent Chapel",
-    "description": "Stained-glass windows depict a forgotten ritual.",
-    "exits": {
-      "south": "Abandoned Courtyard",
-      "east": "Cloister Garden"
-    }
+    "description": "The stained glass shows a bell lighting a path through dark woods. A narrow trail leaves to the north.",
+    "exits": { "south": 3, "east": 9, "north": 19 }
   },
   {
     "id": 7,
     "name": "Bell Tower",
-    "description": "The bell is missing, but something moves in the shadows above.",
-    "exits": {
-      "south": "Monastery Library"
-    }
+    "description": "The bell rope ends in a frayed knot. From the window, you can see the well beyond the courtyard.",
+    "exits": { "south": 4 }
   },
   {
     "id": 8,
     "name": "The Hidden Crypt",
-    "description": "Something is scratching from inside a sealed tomb.",
-    "exits": {
-      "north": "Underground Cells",
-      "east": "Graveyard"
-    }
+    "description": "The scratching behind a sealed tomb stops when you listen. A passage leads east under the graveyard.",
+    "exits": { "north": 5, "east": 10 }
   },
   {
     "id": 9,
     "name": "Cloister Garden",
-    "description": "A once-beautiful garden, now decayed.",
-    "exits": {
-      "west": "Silent Chapel"
-    }
+    "description": "Pale flowers grow around a stone marked with a sun. Their petals turn toward a light you cannot see.",
+    "items": ["pressed flower"],
+    "exits": { "west": 6 }
   },
   {
     "id": 10,
     "name": "Graveyard",
-    "description": "Graves are disturbed, with claw marks on some coffins.",
-    "exits": {
-      "west": "The Hidden Crypt",
-      "south": "Broken Bridge"
-    }
+    "description": "Weathered stones bear the names of the bell's keepers. A narrow bridge lies beyond them.",
+    "exits": { "west": 8, "south": 11 }
   },
   {
     "id": 11,
     "name": "Broken Bridge",
-    "description": "The way forward has collapsed, but a rope dangles nearby.",
-    "exits": {
-      "north": "Graveyard",
-      "south": "Cave Entrance"
-    }
+    "description": "A rope walkway has been tied across the broken bridge. It sways but holds your weight.",
+    "exits": { "north": 10, "south": 12 }
   },
   {
     "id": 12,
     "name": "Cave Entrance",
-    "description": "A hidden tunnel leading beneath the monastery.",
-    "exits": {
-      "north": "Broken Bridge",
-      "east": "Flooded Passage"
-    }
+    "description": "A cool tunnel winds beneath the monastery. Water drips somewhere to the east.",
+    "exits": { "north": 11, "east": 13 }
   },
   {
     "id": 13,
     "name": "Flooded Passage",
-    "description": "Water rises up to your knees.",
-    "exits": {
-      "west": "Cave Entrance",
-      "south": "The Labyrinthine Corridors"
-    }
+    "description": "Knee-deep water reflects a ceiling of painted stars. A dry passage continues south.",
+    "exits": { "west": 12, "south": 14 }
   },
   {
     "id": 14,
     "name": "The Labyrinthine Corridors",
-    "description": "Twisting passages with no clear way forward.",
-    "exits": {
-      "north": "Flooded Passage",
-      "south": "The Chained Monastery (Secret Room)"
-    }
+    "description": "Faded arrows guide visitors through twisting passages. Beneath one arrow are the words: 'The bell is not a weapon.'",
+    "exits": { "north": 13, "south": 15 }
   },
   {
     "id": 15,
     "name": "The Chained Monastery (Secret Room)",
-    "description": "A secret room with an ominous altar at its center.",
-    "exits": {
-      "north": "The Labyrinthine Corridors",
-      "south": "The Abyssal Rift"
-    }
+    "description": "An altar holds a drawing of the Bell of Dawn. Its light once guided lost travellers home.",
+    "exits": { "north": 14, "south": 16 }
   },
   {
     "id": 16,
     "name": "The Abyssal Rift",
-    "description": "A bottomless pit, whispering your name.",
-    "exits": {
-      "north": "The Chained Monastery (Secret Room)"
-    }
+    "description": "A deep rift swallows your echo. On its edge, a keeper's note says the final chamber lies beyond the observatory.",
+    "exits": { "north": 15 }
   },
   {
     "id": 17,
     "name": "The Ruined Stable",
-    "description": "Old horseshoes litter the ground.",
-    "exits": {
-      "east": "The Old Well"
-    }
+    "description": "Old horseshoes lie beneath a collapsed roof. A stone well stands to the east.",
+    "exits": { "west": 3, "east": 18 }
   },
   {
     "id": 18,
     "name": "The Old Well",
-    "description": "A faint voice calls from below.",
-    "exits": {
-      "west": "The Ruined Stable"
-    }
+    "description": "A faint voice rises from the well: 'The second word is THE.' Ripples spread across the unseen water.",
+    "exits": { "west": 17 }
   },
   {
     "id": 19,
     "name": "The Whispering Woods",
-    "description": "Trees murmur in unknown tongues.",
-    "exits": {
-      "north": "The Fog-Covered Path"
-    }
+    "description": "Trees murmur as the path winds north. The chapel's pale windows remain visible behind you.",
+    "exits": { "south": 6, "north": 20 }
   },
   {
     "id": 20,
     "name": "The Fog-Covered Path",
-    "description": "Visibility is near zero.",
-    "exits": {
-      "south": "The Whispering Woods",
-      "east": "The Ruined Chapel"
-    }
+    "description": "The fog parts just enough to reveal candles burning in a ruined chapel to the east.",
+    "exits": { "south": 19, "east": 21 }
   },
   {
     "id": 21,
     "name": "The Ruined Chapel",
-    "description": "Candles burn, though the place is deserted.",
-    "exits": {
-      "west": "The Fog-Covered Path",
-      "north": "The Shadow Grove"
-    }
+    "description": "Candles burn without wax. A mosaic shows three words passing from a book to a well to a star.",
+    "exits": { "west": 20, "north": 22 }
   },
   {
     "id": 22,
     "name": "The Shadow Grove",
-    "description": "Sunlight never reaches this place.",
-    "exits": {
-      "south": "The Ruined Chapel"
-    }
+    "description": "A ring of dark trees shelters a staircase descending east beneath their roots.",
+    "exits": { "south": 21, "east": 23 }
   },
   {
     "id": 23,
     "name": "The Forbidden Staircase",
-    "description": "A path leading underground.",
-    "exits": {
-      "north": "The Endless Hallway"
-    }
+    "description": "Worn steps lead beneath the grove. The word 'forbidden' has been carefully crossed out.",
+    "exits": { "west": 22, "north": 24 }
   },
   {
     "id": 24,
     "name": "The Endless Hallway",
-    "description": "No matter how far you walk, the doors remain the same.",
-    "exits": {
-      "south": "The Forbidden Staircase",
-      "east": "The Hidden Observatory"
-    }
+    "description": "Identical doors line the walls, but a star painted above the eastern doorway points the way onward.",
+    "exits": { "south": 23, "east": 25 }
   },
   {
     "id": 25,
     "name": "The Hidden Observatory",
-    "description": "A celestial map points to an ancient power.",
-    "exits": {
-      "west": "The Endless Hallway"
-    }
+    "description": "A celestial map turns slowly overhead. Its inscription reads: 'The third word is LIGHT.'",
+    "exits": { "west": 24, "east": 26 }
   },
   {
     "id": 26,
     "name": "The Chamber of Echoes",
-    "description": "Voices repeat your every word.",
-    "exits": {
-      "north": "The Eldritch Altar"
-    }
+    "description": "Your footsteps return as a quiet melody. The final chambers lie beyond the northern arch.",
+    "exits": { "west": 25, "north": 27 }
   },
   {
     "id": 27,
     "name": "The Eldritch Altar",
-    "description": "The culmination of the monastery\u2019s dark history.",
-    "exits": {
-      "south": "The Chamber of Echoes",
-      "east": "The Door of Chains"
-    }
+    "description": "The altar's carvings reveal the monastery's secret: its keepers hid the bell to protect its light, not to imprison it.",
+    "exits": { "south": 26, "east": 28 }
   },
   {
     "id": 28,
     "name": "The Door of Chains",
-    "description": "Sealed with runes, it requires something\u2026 or someone.",
-    "exits": {
-      "west": "The Eldritch Altar",
-      "north": "The Final Chamber"
-    }
+    "description": "The chains fall aside as you approach. Beyond the door, a small bell waits in a pool of darkness.",
+    "exits": { "west": 27, "north": 29 }
   },
   {
     "id": 29,
     "name": "The Final Chamber",
-    "description": "A choice must be made: seal the darkness or embrace it?",
-    "exits": {
-      "south": "The Door of Chains"
-    }
+    "description": "The Bell of Dawn rests on a stone pedestal. Three empty lines are carved beneath it.",
+    "quest": {
+      "id": "bell-of-dawn",
+      "prompt": "The pedestal asks for the words from the library, the well, and the observatory. Use 'say' followed by the three words.",
+      "answer": "remember the light",
+      "success": "The Bell of Dawn rings. Warm light fills the monastery, and the voices of its keepers whisper their thanks. You have restored the relic and completed the mystery."
+    },
+    "exits": { "south": 28 }
   }
 ]

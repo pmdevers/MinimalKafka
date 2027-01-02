@@ -11,9 +11,6 @@ public static class FeatureExtensions
             app.MapAdventure();
             app.MapInput();
             app.MapCommand();
-            app.MapGo();
-            app.MapHelp();
-            app.MapLook();
             app.MapOutput();
 
             return app;

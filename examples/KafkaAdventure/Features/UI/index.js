@@ -8,7 +8,9 @@ const connection = new signalR.HubConnectionBuilder()
     .configureLogging(signalR.LogLevel.Information)
     .build();
 
-const gameId = generateUUID();
+const playerIdKey = "kafka-adventure-player-id";
+const gameId = localStorage.getItem(playerIdKey) || generateUUID();
+localStorage.setItem(playerIdKey, gameId);
 
 connection.on("ReceiveMessage", addResponse);
 
@@ -32,7 +34,11 @@ async function executeCommand(command) {
     await connection.send("SendMessage", gameId, command);
 
     const output = document.createElement("p");
-    output.innerHTML = `<span class="text-green-500">$</span> ${command}`;
+    const prompt = document.createElement("span");
+    prompt.className = "text-green-500";
+    prompt.textContent = "$";
+    output.appendChild(prompt);
+    output.appendChild(document.createTextNode(` ${command}`));
     terminal.appendChild(output);
 
     scrollToBottom();
@@ -47,9 +53,9 @@ function addResponse(res) {
         if (i < res.length) {
             const c = res.charAt(i);
             if (c === "\n") {
-                response.innerHTML += "<br>";
+                response.appendChild(document.createElement("br"));
             } else if (c !== "\r") {
-                response.innerHTML += c;
+                response.appendChild(document.createTextNode(c));
             }
             i++;
             setTimeout(typeWriter, 10);

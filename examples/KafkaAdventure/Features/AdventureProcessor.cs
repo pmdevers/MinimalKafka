@@ -1,3 +1,4 @@
+using KafkaAdventure.Configuration;
 using KafkaAdventure.Domain;
 using MinimalKafka.Stream;
 
@@ -11,7 +12,7 @@ public static class AdventureProcessor
     public static void MapAdventure<TBuilder>(this TBuilder builder)
         where TBuilder : IApplicationBuilder
     {
-        builder.MapStream<string, AdventureEvent>(Topic)
+        AdventureRecovery.NameIfEnabled(builder, builder.MapStream<string, AdventureEvent>(Topic), "adventure-world")
             .Into(ProcessAsync);
     }
 
@@ -20,6 +21,7 @@ public static class AdventureProcessor
         var locations = context.GetTopicStore("locations");
         if (value.Location is { } location)
         {
+            location.Items ??= [];
             await locations.AddOrUpdateAsync(location.Id, location);
             return;
         }
@@ -27,6 +29,29 @@ public static class AdventureProcessor
         if (value.PlayerId is not { } playerId || value.Command is not { } command)
         {
             throw new InvalidOperationException("Adventure events must contain a location or a player command.");
+        }
+
+        if (command.Command == Commands.Help)
+        {
+            await RespondAsync(context, playerId, command.Command,
+                "Commands: go [direction], look, take [item], say [words], inventory, echo [message], help");
+            return;
+        }
+
+        if (command.Command == Commands.Echo)
+        {
+            await RespondAsync(context, playerId, command.Command, string.Join(" ", command.Args));
+            return;
+        }
+
+        var inventories = context.GetTopicStore("player-inventories");
+        if (command.Command == Commands.Inventory)
+        {
+            var inventory = await inventories.FindByKeyAsync<Guid, PlayerInventory>(playerId);
+            await RespondAsync(context, playerId, command.Command, inventory is null || inventory.Items.Count == 0
+                ? "Your inventory is empty."
+                : $"Inventory: {string.Join(", ", inventory.Items)}");
+            return;
         }
 
         var positions = context.GetTopicStore("player-positions");
@@ -51,6 +76,16 @@ public static class AdventureProcessor
             {
                 await RespondAsync(context, playerId, command.Command, $"[{exit.Key}]");
             }
+
+            if (current.Items.Count > 0)
+            {
+                await RespondAsync(context, playerId, command.Command, $"Items: {string.Join(", ", current.Items)}");
+            }
+
+            if (current.Quest is { } quest)
+            {
+                await RespondAsync(context, playerId, command.Command, quest.Prompt);
+            }
         }
         else if (command.Command == Commands.Go)
         {
@@ -70,6 +105,60 @@ public static class AdventureProcessor
 
             await SetPositionAsync(context, positions, playerId, destination);
             await RespondAsync(context, playerId, command.Command, $"You moved {direction}");
+        }
+        else if (command.Command == Commands.Take)
+        {
+            var requested = string.Join(" ", command.Args).Trim();
+            if (requested.Length == 0)
+            {
+                await RespondAsync(context, playerId, command.Command, "Take what?");
+                return;
+            }
+
+            var item = current.Items.Find(name => string.Equals(name, requested, StringComparison.OrdinalIgnoreCase));
+            if (item is null)
+            {
+                await RespondAsync(context, playerId, command.Command, "That item is not available here.");
+                return;
+            }
+
+            var inventory = await inventories.FindByKeyAsync<Guid, PlayerInventory>(playerId)
+                ?? new PlayerInventory(playerId, []);
+            current.Items.Remove(item);
+            inventory.Items.Add(item);
+            await locations.AddOrUpdateAsync(current.Id, current);
+            await inventories.AddOrUpdateAsync(playerId, inventory);
+            await RespondAsync(context, playerId, command.Command, $"You took {item}.");
+        }
+        else if (command.Command == Commands.Say)
+        {
+            if (current.Quest is not { } quest)
+            {
+                await RespondAsync(context, playerId, command.Command, "Your words fade into the silence.");
+                return;
+            }
+
+            var answer = string.Join(" ", command.Args)
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var expected = quest.Answer.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!string.Equals(string.Join(" ", answer), string.Join(" ", expected), StringComparison.OrdinalIgnoreCase))
+            {
+                await RespondAsync(context, playerId, command.Command, "The chamber remains silent.");
+                return;
+            }
+
+            var quests = context.GetTopicStore("player-quests");
+            var progress = await quests.FindByKeyAsync<Guid, PlayerQuestProgress>(playerId)
+                ?? new PlayerQuestProgress(playerId, []);
+            if (progress.CompletedQuests.Contains(quest.Id, StringComparer.Ordinal))
+            {
+                await RespondAsync(context, playerId, command.Command, "You have already solved this mystery.");
+                return;
+            }
+
+            progress.CompletedQuests.Add(quest.Id);
+            await quests.AddOrUpdateAsync(playerId, progress);
+            await RespondAsync(context, playerId, command.Command, quest.Success);
         }
         else
         {
