@@ -34,7 +34,10 @@ internal sealed record StreamOperatorNode(
 internal sealed record StreamTopologyDefinition(
     string Id,
     IReadOnlyList<StreamSourceNode> Sources,
-    StreamOperatorNode Operator);
+    StreamOperatorNode Operator)
+{
+    internal string? Name { get; init; }
+}
 
 internal sealed class StreamTopologyRegistry
 {
@@ -56,6 +59,12 @@ internal sealed class StreamTopologyRegistry
     {
         lock (_gate)
         {
+            if (topology.Name is not null && _topologies.Any(existing =>
+                string.Equals(existing.Name, topology.Name, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"A stream topology named '{topology.Name}' is already registered.");
+            }
+
             _topologies.Add(topology);
         }
     }
@@ -65,6 +74,7 @@ internal sealed class StreamTopologyCompiler(
     TopicRegistry topicRegistry,
     StreamTopologyRegistry topologyRegistry)
 {
+    private static readonly UTF8Encoding _topologyNameEncoding = new(false, true);
     private readonly TopicRegistry _topicRegistry = topicRegistry;
     private readonly StreamTopologyRegistry _topologyRegistry = topologyRegistry;
 
@@ -72,13 +82,12 @@ internal sealed class StreamTopologyCompiler(
     {
         Validate(topology);
         topology = AssignStableIds(topology);
+        _topologyRegistry.Add(topology);
 
         foreach (var topic in topology.Sources.Select(source => source.Topic).Distinct(StringComparer.Ordinal))
         {
             _topicRegistry.AddStreamSource(topic);
         }
-
-        _topologyRegistry.Add(topology);
     }
 
     private StreamTopologyDefinition AssignStableIds(StreamTopologyDefinition topology)
@@ -110,6 +119,12 @@ internal sealed class StreamTopologyCompiler(
 
     private static string CreateStableTopologyId(StreamTopologyDefinition topology)
     {
+        if (topology.Name is not null)
+        {
+            var nameHash = SHA256.HashData(_topologyNameEncoding.GetBytes(topology.Name));
+            return $"topology-named-{Convert.ToHexString(nameHash).ToLowerInvariant()}";
+        }
+
         var sourceTopics = topology.Sources
             .Select(source => source.Topic)
             .Distinct(StringComparer.Ordinal)
@@ -132,6 +147,10 @@ internal sealed class StreamTopologyCompiler(
     {
         ArgumentNullException.ThrowIfNull(topology);
         ArgumentException.ThrowIfNullOrWhiteSpace(topology.Id);
+        if (topology.Name is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(topology.Name);
+        }
         ArgumentNullException.ThrowIfNull(topology.Sources);
         ArgumentNullException.ThrowIfNull(topology.Operator);
 

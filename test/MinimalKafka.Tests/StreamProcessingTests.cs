@@ -65,6 +65,87 @@ public class StreamProcessingTests
     }
 
     [Fact]
+    public async Task NamedTopologies_IsolateSameShapedStreamsAndRemainStableAcrossRegistrationOrder()
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        byte[]? secondObserved = null;
+        var firstCalls = 0;
+        var secondCalls = 0;
+        app.MapStream<Guid, OrderCreated>("orders").WithTopologyName("first")
+            .Into(async (context, _, _) =>
+            {
+                firstCalls++;
+                _ = await context.GetTopicStore("custom").AddOrUpdate("key"u8, "first"u8);
+            });
+        app.MapStream<Guid, OrderCreated>("orders").WithTopologyName("second")
+            .Into(async (context, _, _) =>
+            {
+                secondCalls++;
+                secondObserved = await context.GetTopicStore("custom").FindByKeyAsync("key"u8);
+            });
+
+        var topologies = provider.GetRequiredService<StreamTopologyRegistry>().Topologies;
+        Assert.NotEqual(topologies[0].Id, topologies[1].Id);
+        await ProcessAsync(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
+        Assert.Equal(1, firstCalls);
+        Assert.Equal(1, secondCalls);
+        Assert.Null(secondObserved);
+
+        using var restartedProvider = BuildServiceProvider(out _);
+        IApplicationBuilder restartedApp = new ApplicationBuilder(restartedProvider);
+        restartedApp.MapStream<Guid, OrderCreated>("orders").WithTopologyName("second")
+            .Into((_, _, _) => Task.CompletedTask);
+        restartedApp.MapStream<Guid, OrderCreated>("orders").WithTopologyName("first")
+            .Into((_, _, _) => Task.CompletedTask);
+        var restarted = restartedProvider.GetRequiredService<StreamTopologyRegistry>().Topologies;
+        Assert.Equal(topologies[0].Id, restarted[1].Id);
+        Assert.Equal(topologies[1].Id, restarted[0].Id);
+    }
+
+    [Fact]
+    public void NamedTopologies_RejectDuplicateAndInvalidNamesWithoutRegisteringSources()
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var builder = app.MapStream<Guid, OrderCreated>("orders");
+        Assert.Throws<ArgumentNullException>(() => builder.WithTopologyName(null!));
+        Assert.Throws<ArgumentException>(() => builder.WithTopologyName(" "));
+        Assert.Throws<EncoderFallbackException>(() =>
+            builder.WithTopologyName("\uD800").Into((_, _, _) => Task.CompletedTask));
+        builder.WithTopologyName("unique").Into((_, _, _) => Task.CompletedTask);
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            app.MapStream<Guid, OrderCreated>("other").WithTopologyName("unique")
+                .Into((_, _, _) => Task.CompletedTask));
+
+        Assert.Contains("unique", exception.Message);
+        Assert.Single(provider.GetRequiredService<StreamTopologyRegistry>().Topologies);
+        Assert.Equal(["orders"], provider.GetRequiredService<TopicRegistry>().GetTopics());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamedTopologies_PropagateNameToJoin(bool predicate)
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var join = app.MapStream<Guid, OrderCreated>("orders").WithTopologyName("join")
+            .Join<Guid, PaymentReceived>("payments");
+        if (predicate)
+        {
+            join.On((_, _) => true).Into((_, _) => Task.CompletedTask);
+        }
+        else
+        {
+            join.OnKey().Into((_, _) => Task.CompletedTask);
+        }
+
+        Assert.Equal("join", provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Single().Name);
+    }
+
+    [Fact]
     public void StreamTopologyCompiler_ShouldRejectOperatorsWithUnknownSources()
     {
         var provider = BuildServiceProvider(out _);

@@ -14,6 +14,7 @@ public sealed class StreamSourceBuilder<TKey, TValue>
     private readonly TopicRegistry _topicRegistry;
     private readonly StreamTopologyCompiler _topologyCompiler;
     private readonly string _topicName;
+    private string? _topologyName;
 
     internal StreamSourceBuilder(
         IApplicationBuilder builder,
@@ -30,13 +31,24 @@ public sealed class StreamSourceBuilder<TKey, TValue>
     /// <summary>The physical Kafka topic mapped by this stream.</summary>
     public string TopicName => _topicName;
 
+    /// <summary>
+    /// Assigns a stable, application-unique name to the topology registered by this builder.
+    /// Keep the name unchanged across restarts to retain the same task-store identity.
+    /// </summary>
+    public StreamSourceBuilder<TKey, TValue> WithTopologyName(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _topologyName = name;
+        return this;
+    }
+
     /// <summary>Creates a key-based join against another topic.</summary>
     public StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> Join<TOtherKey, TOtherValue>(string topic) =>
-        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: false);
+        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: false, _topologyName);
 
     /// <summary>Creates an inner key-based join against another topic.</summary>
     public StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> InnerJoin<TOtherKey, TOtherValue>(string topic) =>
-        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: true);
+        new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: true, _topologyName);
 
     /// <summary>Registers a terminal processor for the stream.</summary>
     public void Into(Func<StreamContext, TKey, TValue, Task> processor)
@@ -129,7 +141,10 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         _topologyCompiler.Register(new StreamTopologyDefinition(
             "pending",
             [source],
-            terminal));
+            terminal)
+        {
+            Name = _topologyName
+        });
     }
 
     private static Task<T?> DecodeAsync<T>(KafkaContext context, byte[]? data, string topicName) =>

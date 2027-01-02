@@ -9,6 +9,7 @@ using System.Collections.Concurrent;
 
 namespace MinimalKafka.Tests.Integration;
 
+[Collection("Kafka integration")]
 public sealed class StreamTaskKafkaIntegrationTests : IAsyncLifetime
 {
     private readonly KafkaContainer _kafka = new KafkaBuilder("confluentinc/cp-kafka:7.5.12")

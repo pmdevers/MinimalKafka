@@ -14,6 +14,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
     private readonly string _leftTopicName;
     private readonly string _rightTopicName;
     private readonly bool _innerJoin;
+    private readonly string? _topologyName;
 
     internal StreamJoinBuilder(
         IApplicationBuilder builder,
@@ -21,7 +22,8 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
         StreamTopologyCompiler topologyCompiler,
         string leftTopicName,
         string rightTopicName,
-        bool innerJoin)
+        bool innerJoin,
+        string? topologyName)
     {
         _ = builder;
         _registry = registry;
@@ -29,11 +31,12 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
         _leftTopicName = leftTopicName;
         _rightTopicName = rightTopicName;
         _innerJoin = innerJoin;
+        _topologyName = topologyName;
     }
 
     /// <summary>Uses the Kafka message key as the join condition.</summary>
     public KeyJoinedStreamBuilder OnKey() =>
-        new(_registry, _topologyCompiler, _leftTopicName, _rightTopicName, _innerJoin);
+        new(_registry, _topologyCompiler, _leftTopicName, _rightTopicName, _innerJoin, _topologyName);
 
     /// <summary>Uses a value predicate as the join condition.</summary>
     public PredicateJoinedStreamBuilder On(Func<TValue, TOtherValue, bool> predicate)
@@ -45,7 +48,8 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
             _leftTopicName,
             _rightTopicName,
             _innerJoin,
-            predicate);
+            predicate,
+            _topologyName);
     }
 
     /// <summary>
@@ -58,19 +62,22 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
         private readonly string _leftTopicName;
         private readonly string _rightTopicName;
         private readonly bool _innerJoin;
+        private readonly string? _topologyName;
 
         internal KeyJoinedStreamBuilder(
             TopicRegistry registry,
             StreamTopologyCompiler topologyCompiler,
             string leftTopicName,
             string rightTopicName,
-            bool innerJoin)
+            bool innerJoin,
+            string? topologyName)
         {
             _registry = registry;
             _topologyCompiler = topologyCompiler;
             _leftTopicName = leftTopicName;
             _rightTopicName = rightTopicName;
             _innerJoin = innerJoin;
+            _topologyName = topologyName;
         }
 
         /// <summary>Registers a join processor that receives the left key and both joined values.</summary>
@@ -139,7 +146,10 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                         new StreamHandlerBinding(leftSource.Id, leftHandler),
                         new StreamHandlerBinding(rightSource.Id, rightHandler)
                     ],
-                    [])));
+                    []))
+            {
+                Name = _topologyName
+            });
         }
 
         private async Task InvokeProcessorAsync(
@@ -225,6 +235,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
         private readonly string _rightTopicName;
         private readonly bool _innerJoin;
         private readonly Func<TValue, TOtherValue, bool> _predicate;
+        private readonly string? _topologyName;
 
         internal PredicateJoinedStreamBuilder(
             TopicRegistry registry,
@@ -232,7 +243,8 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
             string leftTopicName,
             string rightTopicName,
             bool innerJoin,
-            Func<TValue, TOtherValue, bool> predicate)
+            Func<TValue, TOtherValue, bool> predicate,
+            string? topologyName)
         {
             _registry = registry;
             _topologyCompiler = topologyCompiler;
@@ -240,6 +252,7 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
             _rightTopicName = rightTopicName;
             _innerJoin = innerJoin;
             _predicate = predicate;
+            _topologyName = topologyName;
         }
 
         /// <summary>Registers a join processor that receives the left key and both joined values.</summary>
@@ -320,7 +333,10 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
                         new StreamHandlerBinding(leftSource.Id, leftHandler),
                         new StreamHandlerBinding(rightSource.Id, rightHandler)
                     ],
-                    [])));
+                    []))
+            {
+                Name = _topologyName
+            });
         }
 
         private async Task InvokeProcessorAsync(

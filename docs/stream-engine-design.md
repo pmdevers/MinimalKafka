@@ -50,7 +50,24 @@ tracked by the linked implementation issues. Identical source/operator/output fi
 task identity, so independent registrations with the same shape can share stores; the fingerprint does not
 include delegate identity or key/value types.
 
-There is currently **no changelog topic naming or configuration**: none is created, written, or consumed.
+Use `app.MapStream<TKey, TValue>("topic").WithTopologyName("unique-name")` to assign a stable,
+application-unique identity to a topology, including joins. Named registrations with the same name are
+rejected. Keep the name and the meaning of its state consistent across deployments: changing the name
+selects a different task-store namespace and does not migrate existing data. Unnamed registrations retain
+their existing fingerprint and sharing behavior. Naming a topology alone does not enable recovery.
+
+There is currently **no runtime changelog topic naming or configuration**: stream tasks do not create, write,
+or consume changelogs.
+An internal Kafka transport can write raw records using a caller-supplied producer and replay a single
+partition into a store, but it is not connected to stream processing. It reads committed records against a
+captured uncommitted high watermark and times out if an open transaction prevents reaching that boundary.
+It rejects a nonzero log start before clearing state, and uses `auto.offset.reset=error` so an out-of-range
+read during replay fails rather than resetting. A failure after clearing can leave partial state. The caller
+must provision the topic with suitable compaction and retention, isolate application/topology/store identities,
+fence writers and task ownership before taking the snapshot, and keep the store inaccessible after failed or
+cancelled replay. The transport does not validate topic configuration, prevent writes after its snapshot,
+or detect topic recreation or deletion that resets the log to offset zero. Watermark queries and store
+operations are not immediately cancellable.
 The internal replay applier clears a stopped store, applies serialized values and tombstones through the
 restore-only methods, and fails unless its input reports reaching the requested end position. It cannot itself
 verify the source's positions, and is not a Kafka reader or a task readiness gate. On replay failure or
