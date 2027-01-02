@@ -11,7 +11,10 @@ internal sealed class DefaultKafkaConsumerFactory(
     private readonly IOptions<KafkaOptions> _options = options;
     private readonly ILogger<DefaultKafkaConsumerFactory> _logger = logger;
 
-    public IKafkaConsumer Create()
+    public IKafkaConsumer Create(
+        Action<List<TopicPartition>> partitionsAssigned,
+        Action<List<TopicPartitionOffset>> partitionsRevoked,
+        Action<List<TopicPartitionOffset>> partitionsLost)
     {
         var handlers = _options.Value.Handlers;
 
@@ -30,9 +33,21 @@ internal sealed class DefaultKafkaConsumerFactory(
                 handlers.ErrorHandler?.Invoke(innerConsumer, error);
             })
             .SetLogHandler((innerConsumer, logMessage) => handlers.LogHandler?.Invoke(innerConsumer, logMessage))
-            .SetPartitionsAssignedHandler((innerConsumer, partitions) => handlers.PartitionsAssignedHandler?.Invoke(innerConsumer, partitions))
-            .SetPartitionsLostHandler((innerConsumer, partitions) => handlers.PartitionsLostHandler?.Invoke(innerConsumer, partitions))
-            .SetPartitionsRevokedHandler((innerConsumer, partitions) => handlers.PartitionsRevokedHandler?.Invoke(innerConsumer, partitions))
+            .SetPartitionsAssignedHandler((innerConsumer, partitions) =>
+            {
+                handlers.PartitionsAssignedHandler?.Invoke(innerConsumer, partitions);
+                partitionsAssigned(partitions);
+            })
+            .SetPartitionsLostHandler((innerConsumer, partitions) =>
+            {
+                handlers.PartitionsLostHandler?.Invoke(innerConsumer, partitions);
+                partitionsLost(partitions);
+            })
+            .SetPartitionsRevokedHandler((innerConsumer, partitions) =>
+            {
+                handlers.PartitionsRevokedHandler?.Invoke(innerConsumer, partitions);
+                partitionsRevoked(partitions);
+            })
             .SetOAuthBearerTokenRefreshHandler((innerConsumer, config) => handlers.OAuthBearerTokenRefreshHandler?.Invoke(innerConsumer, config))
             .Build();
 
@@ -65,6 +80,19 @@ internal sealed class KafkaConsumerAdapter(IConsumer<byte[], byte[]> innerConsum
     public ConsumeResult<byte[], byte[]>? Consume(TimeSpan timeout) => _innerConsumer.Consume(timeout);
 
     public void Commit(ConsumeResult<byte[], byte[]> result) => _innerConsumer.Commit(result);
+
+    public void Defer(TopicPartitionOffset offset)
+    {
+        _innerConsumer.Pause([offset.TopicPartition]);
+        _innerConsumer.Seek(offset);
+    }
+
+    public void Resume(TopicPartition partition) => _innerConsumer.Resume([partition]);
+
+    public IConsumerGroupMetadata GroupMetadata => _innerConsumer.ConsumerGroupMetadata;
+
+    public IReadOnlyList<TopicPartitionOffset> Committed(IEnumerable<TopicPartition> partitions, TimeSpan timeout) =>
+        _innerConsumer.Committed(partitions, timeout);
 
     public void Close() => _innerConsumer.Close();
 

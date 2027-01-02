@@ -63,4 +63,6 @@ for topic in "${topics[@]}"; do
   rpk topic create "$topic" --brokers redpanda:9092 || true
 done
 
+rpk topic create "game-world-development" --partitions 1 --brokers redpanda:9092 || true
+
 echo "Done"

@@ -3,6 +3,7 @@
     "id": 1,
     "name": "Shipwreck Beach",
     "description": "You wake on cold sand among splintered planks. A lighthouse looms on the cliffs above, its lamp dark for decades.",
+    "items": ["brass key", "lantern"],
     "exits": {
       "stairs": 6,
       "pools": 3,

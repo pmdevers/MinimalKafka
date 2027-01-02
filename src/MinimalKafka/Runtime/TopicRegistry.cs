@@ -20,10 +20,13 @@ public sealed class TopicRegistration(string topic, ConsumerDelegate handler)
     /// Gets or sets the delegate that handles consumed messages.
     /// </summary>
     public ConsumerDelegate Handler { get; set; } = handler;
+    internal ConsumerDelegate? NonStreamHandler { get; set; } = handler;
     /// <summary>
     /// Gets or sets the format string.
     /// </summary>
     public string? Format { get; set; }
+
+    internal bool UsesKafkaTransactions { get; set; }
     /// <summary>
     /// Gets the list of middleware components associated with the current instance.
     /// </summary>
@@ -48,31 +51,59 @@ internal sealed class TopicRegistry : ITopicRegistry
 
     public IReadOnlyDictionary<string, TopicRegistration> Topics => _topics;
 
-    public TopicRegistration Add(string topic, Delegate handler)
+    public TopicRegistration Add(string topic, Delegate handler) =>
+        Add(topic, handler, useKafkaTransactions: false);
+
+    public TopicRegistration Add(string topic, Delegate handler, bool useKafkaTransactions)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
         ArgumentNullException.ThrowIfNull(handler);
         var newHandler = HandlerAdapter.Create(handler);
+        var newRegistration = new TopicRegistration(topic, newHandler)
+        {
+            UsesKafkaTransactions = useKafkaTransactions,
+            NonStreamHandler = useKafkaTransactions ? null : newHandler
+        };
 
-        if (!_topics.TryAdd(topic, new TopicRegistration(topic, newHandler)))
+        if (!_topics.TryAdd(topic, newRegistration))
         {
             var existingRegistration = _topics[topic];
             var existingHandler = existingRegistration.Handler;
-
-            // Wrap both delegates to execute simultaneously
-            async Task combinedHandler(KafkaContext context)
+            existingRegistration.UsesKafkaTransactions |= useKafkaTransactions;
+            if (!useKafkaTransactions)
             {
-                var task1 = existingHandler(context);
-                var task2 = newHandler(context);
-                await Task.WhenAll(task1, task2).ConfigureAwait(false);
+                var existingNonStreamHandler = existingRegistration.NonStreamHandler;
+                existingRegistration.NonStreamHandler = existingNonStreamHandler is null
+                    ? newHandler
+                    : Combine(existingNonStreamHandler, newHandler);
             }
 
-            existingRegistration.Handler = combinedHandler;
+            existingRegistration.Handler = Combine(existingHandler, newHandler);
         }
 
         return _topics[topic];
     }
 
+    internal TopicRegistration AddStreamSource(string topic)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(topic);
+        var registration = _topics.GetOrAdd(topic, static name =>
+            new TopicRegistration(name, static _ => Task.CompletedTask)
+            {
+                NonStreamHandler = null
+            });
+        registration.UsesKafkaTransactions = true;
+        return registration;
+    }
+
     public string[] GetTopics()
         => [.. _topics.Keys];
+
+    private static ConsumerDelegate Combine(ConsumerDelegate first, ConsumerDelegate second) =>
+        async context =>
+        {
+            var firstTask = first(context);
+            var secondTask = second(context);
+            await Task.WhenAll(firstTask, secondTask).ConfigureAwait(false);
+        };
 }

@@ -34,12 +34,15 @@ public static class MinimalKafkaExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IKafkaSerializer, JsonMessageSerializer>());
             services.TryAddSingleton<ITopicNamingConvention, TopicNamingConvention>();
             services.TryAddSingleton<TopicRegistry>();
+            services.TryAddSingleton<StreamTopologyRegistry>();
+            services.TryAddSingleton<StreamTopologyCompiler>();
             services.TryAddSingleton<ConsumerRuntimeControl>();
             services.TryAddSingleton<IConsumerRuntimeControl>(x => x.GetRequiredService<ConsumerRuntimeControl>());
             services.TryAddSingleton<IKafkaStoreFactory, InMemoryKafkaStoreFactory>();
             services.TryAddSingleton<IKafkaCorrelationContextAccessor, KafkaCorrelationContextAccessor>();
             services.TryAddSingleton<IKafkaProducerFactory, KafkaProducerFactory>();
             services.TryAddSingleton<IKafkaProducer, KafkaMessageProducer>();
+            services.TryAddSingleton<IKafkaTransactionFactory, KafkaTransactionFactory>();
             services.TryAddSingleton<IKafkaConsumerFactory, DefaultKafkaConsumerFactory>();
             services.AddHostedService<KafkaConsumerBackgroundService>();
             AggregateOutboxExtensions.AddDispatcher(services);
@@ -48,6 +51,29 @@ public static class MinimalKafkaExtensions
 
             configure?.Invoke(new MinimalKafkaBuilder(services)
                 .UseConsumerMiddleware<ExceptionLoggerMiddleware>());
+
+            var storeRegistration = services.Last(descriptor => descriptor.ServiceType == typeof(IKafkaStoreFactory));
+            if (storeRegistration.ImplementationInstance is not null)
+            {
+                return services;
+            }
+
+            services.Remove(storeRegistration);
+            services.Add(new ServiceDescriptor(typeof(IKafkaStoreFactory), provider =>
+            {
+                var options = provider.GetService<IConfiguration>() is null
+                    ? null
+                    : provider.GetRequiredService<IOptions<KafkaOptions>>();
+                if (options?.Value.StateRecovery.Enabled == true && storeRegistration.Lifetime != ServiceLifetime.Singleton)
+                {
+                    throw new InvalidOperationException("State recovery requires a singleton IKafkaStoreFactory registration.");
+                }
+
+                var local = storeRegistration.ImplementationFactory is { } create
+                    ? (IKafkaStoreFactory)create(provider)
+                    : (IKafkaStoreFactory)ActivatorUtilities.CreateInstance(provider, storeRegistration.ImplementationType!);
+                return options?.Value.StateRecovery.Enabled == true ? new RecoveringKafkaStoreFactory(local, options) : local;
+            }, storeRegistration.Lifetime));
             return services;
         }
     }

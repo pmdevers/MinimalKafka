@@ -8,4 +8,5 @@ public enum Commands
     Inventory,
     Look,
     Take,
+    Say,
 }

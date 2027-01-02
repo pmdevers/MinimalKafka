@@ -14,6 +14,62 @@ namespace MinimalKafka.PostgreSQL.Tests;
 public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) : IClassFixture<PostgreSqlContainerFixture>
 {
     [Fact]
+    public async Task TaskStores_RestoreAndRemainIsolatedAcrossProviders()
+    {
+        await using var test = await DatabaseFixture.CreateAsync(container.ConnectionString);
+        await using var otherNamespace = test.CreateProvider(test.StoreNamespace + "-other");
+        var factory = test.Provider.GetRequiredService<IKafkaStoreFactory>();
+        var id = new StreamTaskId("topology", 0);
+        var store = factory.GetStore("store", id);
+        byte[] key = [0, 255];
+        await store.AddOrUpdate(key, "old"u8.ToArray());
+        await store.RestoreUpsertAsync(key, "restored"u8.ToArray());
+        await store.RestoreUpsertAsync("empty"u8.ToArray(), Array.Empty<byte>());
+        await factory.GetStore("store", new StreamTaskId("topology", 1)).AddOrUpdate(key, "partition"u8.ToArray());
+        await factory.GetStore("store", new StreamTaskId("other", 0)).AddOrUpdate(key, "topology"u8.ToArray());
+        await factory.GetStore("other", id).AddOrUpdate(key, "store"u8.ToArray());
+        await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).AddOrUpdate(key, "namespace"u8.ToArray());
+        Assert.Throws<ArgumentNullException>(() => factory.GetStore("store", default));
+
+        await using var restarted = test.CreateProvider(test.StoreNamespace);
+        var reopened = restarted.GetRequiredService<IKafkaStoreFactory>();
+        var restored = reopened.GetStore("store", id);
+        Assert.Equal(id, restored.TaskId);
+        Assert.Equal("store", restored.StoreName);
+        Assert.Equal("restored"u8.ToArray(), await restored.FindByKeyAsync(key));
+        Assert.Empty((await restored.FindByKeyAsync("empty"u8.ToArray()))!);
+        await restored.RestoreDeleteAsync(key);
+        await restored.RestoreDeleteAsync(key);
+        Assert.Null(await restored.FindByKeyAsync(key));
+        Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
+        Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
+        Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
+        Assert.Equal("namespace"u8.ToArray(), await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).FindByKeyAsync(key));
+        var items = new List<byte[]>();
+        await foreach (var item in restored.GetItems()) items.Add(item);
+        Assert.Empty(Assert.Single(items));
+
+        await restored.AddOrUpdate(key, "stale"u8.ToArray());
+        await restored.AddOrUpdate(Array.Empty<byte>(), "empty-key"u8.ToArray());
+        await restored.ClearAsync();
+        await restored.ClearAsync();
+        await using var afterClear = test.CreateProvider(test.StoreNamespace);
+        var cleared = afterClear.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id);
+        Assert.Null(await cleared.FindByKeyAsync(key));
+        Assert.Null(await cleared.FindByKeyAsync(Array.Empty<byte>()));
+        Assert.Null(await cleared.FindByKeyAsync("empty"u8.ToArray()));
+        items.Clear();
+        await foreach (var item in cleared.GetItems()) items.Add(item);
+        Assert.Empty(items);
+        await cleared.RestoreUpsertAsync(key, "replayed"u8.ToArray());
+        Assert.Equal("replayed"u8.ToArray(), await restored.FindByKeyAsync(key));
+        Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
+        Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
+        Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
+        Assert.Equal("namespace"u8.ToArray(), await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).FindByKeyAsync(key));
+    }
+
+    [Fact]
     public async Task TestDatabase_UsesDurableWriteSettings()
     {
         await using var connection = new NpgsqlConnection(container.ConnectionString);
@@ -35,17 +91,20 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         await Task.WhenAll(
             DatabaseFixture.StartInitializerAsync(test.Provider),
             DatabaseFixture.StartInitializerAsync(other));
-        var store = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
-        var otherTopic = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("other");
-        var otherNamespace = other.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
+        var taskId = new StreamTaskId("topology", 0);
+        var store = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders", taskId);
+        var otherTopic = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("other", taskId);
+        var otherNamespace = other.GetRequiredService<IKafkaStoreFactory>().GetStore("orders", taskId);
         var key = "key"u8.ToArray();
 
         await store.AddOrUpdate(key, "first"u8.ToArray());
         await store.AddOrUpdate(key, "second"u8.ToArray());
+        await otherTopic.AddOrUpdate(key, "other-topic"u8.ToArray());
+        await otherNamespace.AddOrUpdate(key, "other-namespace"u8.ToArray());
 
         Assert.Equal("second", Encoding.UTF8.GetString((await store.FindByKeyAsync(key))!));
-        Assert.Null(await otherTopic.FindByKeyAsync(key));
-        Assert.Null(await otherNamespace.FindByKeyAsync(key));
+        Assert.Equal("other-topic", Encoding.UTF8.GetString((await otherTopic.FindByKeyAsync(key))!));
+        Assert.Equal("other-namespace", Encoding.UTF8.GetString((await otherNamespace.FindByKeyAsync(key))!));
         var items = new List<byte[]>();
         await foreach (var item in store.GetItems())
         {
@@ -53,6 +112,8 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         }
         Assert.Single(items);
         Assert.Equal("second", Encoding.UTF8.GetString(items[0]));
+        await store.RemoveAsync(key);
+        Assert.Null(await store.FindByKeyAsync(key));
     }
 
     [Fact]
@@ -372,6 +433,7 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
                 DELETE FROM minimal_kafka.outbox WHERE store_id LIKE @prefix;
                 DELETE FROM minimal_kafka.aggregates WHERE store_id LIKE @prefix;
                 DELETE FROM minimal_kafka.streams WHERE store_namespace = @namespace OR store_namespace = @other;
+                DELETE FROM minimal_kafka.task_streams WHERE store_namespace = @namespace OR store_namespace = @other;
                 """, connection);
             command.Parameters.AddWithValue("prefix", "[" + JsonSerializer.Serialize(StoreNamespace) + ",%");
             command.Parameters.AddWithValue("namespace", StoreNamespace);

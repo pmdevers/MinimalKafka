@@ -21,7 +21,15 @@ internal static class StreamSerialization
 
         var value = await DeserializeAsync(services, data, typeof(T), topic, headers, format, cancellationToken)
             .ConfigureAwait(false);
-        return value is null ? default : (T?)value;
+        if (value is null)
+        {
+            return default;
+        }
+
+        return value is T typed
+            ? typed
+            : throw new InvalidOperationException(
+                $"Deserialized value for topic '{topic}' is '{value.GetType()}' but '{typeof(T)}' was expected.");
     }
 
     public static Task<object?> DeserializeAsync(

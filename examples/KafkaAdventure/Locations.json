@@ -1,253 +1,211 @@
 [
   {
     "id": 1,
-    "name": "Chained Monastery",
-    "description": "A ruined place of worship, its halls lined with rusted chains. An ominous altar rests at the center of a secret chamber, whispering dark truths.",
-    "exits": {
-      "north": "Monastery Library",
-      "south": "Underground Cells",
-      "east": "Abandoned Courtyard",
-      "west": "Hall of Chains"
-    }
+    "name": "Waking Gate",
+    "description": "Beyond the gate, the kingdom of Evermere is trapped in a single fading autumn. A moss-covered sign asks travellers to find the words hidden in the Flooded Archive, the Grove of First Leaves, and the Glass Observatory, then speak them at the Heart of Seasons. The market lies north.",
+    "items": ["traveller's satchel"],
+    "exits": { "north": 2, "east": 3, "west": 4 }
   },
   {
     "id": 2,
-    "name": "Hall of Chains",
-    "description": "A corridor where shackles still hang from the walls.",
-    "exits": {
-      "east": "Chained Monastery"
-    }
+    "name": "Cobblemarket",
+    "description": "Stalls stand beneath amber leaves that never fall. A baker points north toward the fountain, where the path to Gloamwood begins.",
+    "items": ["copper coin"],
+    "exits": { "south": 1, "north": 5, "east": 6, "west": 7 }
   },
   {
     "id": 3,
-    "name": "Abandoned Courtyard",
-    "description": "Overgrown with weeds, an old statue of a forgotten deity stands here.",
-    "exits": {
-      "west": "Chained Monastery",
-      "north": "Silent Chapel"
-    }
+    "name": "Whispering Orchard",
+    "description": "Apple trees whisper stories of summers they can no longer remember. To the east, a well hums softly beneath the roots.",
+    "items": ["crystal apple"],
+    "exits": { "west": 1, "east": 8, "north": 6 }
   },
   {
     "id": 4,
-    "name": "Monastery Library",
-    "description": "Ancient texts warn of something beneath the land.",
-    "exits": {
-      "south": "Chained Monastery",
-      "north": "Bell Tower"
-    }
+    "name": "Old Mill",
+    "description": "The mill wheel turns without water. Its last sack of flour is embroidered with a tiny silver sun.",
+    "items": ["spool of silver thread"],
+    "exits": { "east": 1, "west": 9, "north": 7 }
   },
   {
     "id": 5,
-    "name": "Underground Cells",
-    "description": "Holding cells filled with skeletal remains.",
-    "exits": {
-      "north": "Chained Monastery",
-      "south": "The Hidden Crypt"
-    }
+    "name": "Fountain Square",
+    "description": "A fountain holds a carved wheel of four seasons. Only its autumn leaf glows; paths lead north to Gloamwood, east to a garden, and west to a library.",
+    "items": ["map fragment"],
+    "exits": { "south": 2, "north": 10, "east": 11, "west": 12 }
   },
   {
     "id": 6,
-    "name": "Silent Chapel",
-    "description": "Stained-glass windows depict a forgotten ritual.",
-    "exits": {
-      "south": "Abandoned Courtyard",
-      "east": "Cloister Garden"
-    }
+    "name": "Mapmaker's Loft",
+    "description": "The mapmaker's ink floats above an unfinished chart. A note points east to the Flooded Archive, where the first word was kept.",
+    "items": ["brass compass"],
+    "exits": { "west": 2, "south": 3, "east": 13 }
   },
   {
     "id": 7,
-    "name": "Bell Tower",
-    "description": "The bell is missing, but something moves in the shadows above.",
-    "exits": {
-      "south": "Monastery Library"
-    }
+    "name": "The Patient Smithy",
+    "description": "A smith has set out tea beside a cold forge. She says the Heart of Seasons waits beyond the Hall of Seasons, high in the hollow mountain.",
+    "items": ["small iron bell"],
+    "exits": { "east": 2, "south": 4, "west": 14 }
   },
   {
     "id": 8,
-    "name": "The Hidden Crypt",
-    "description": "Something is scratching from inside a sealed tomb.",
-    "exits": {
-      "north": "Underground Cells",
-      "east": "Graveyard"
-    }
+    "name": "Singing Well",
+    "description": "The well sings a melody with three missing notes. An arch north leads into the Flooded Archive.",
+    "items": ["smooth river stone"],
+    "exits": { "west": 3, "north": 13 }
   },
   {
     "id": 9,
-    "name": "Cloister Garden",
-    "description": "A once-beautiful garden, now decayed.",
-    "exits": {
-      "west": "Silent Chapel"
-    }
+    "name": "The Raven Inn",
+    "description": "A raven serves warm berry tea to an empty table. It insists the path west is perfectly safe, although it keeps its feathers crossed.",
+    "items": ["blue feather"],
+    "exits": { "east": 4, "west": 15 }
   },
   {
     "id": 10,
-    "name": "Graveyard",
-    "description": "Graves are disturbed, with claw marks on some coffins.",
-    "exits": {
-      "west": "The Hidden Crypt",
-      "south": "Broken Bridge"
-    }
+    "name": "Gloamwood Crossroads",
+    "description": "Four lanterns mark the forest paths. The northern path reaches the Grove of First Leaves, where the second word is said to bloom.",
+    "items": ["glowing mushroom"],
+    "exits": { "south": 5, "north": 16, "east": 17, "west": 18 }
   },
   {
     "id": 11,
-    "name": "Broken Bridge",
-    "description": "The way forward has collapsed, but a rope dangles nearby.",
-    "exits": {
-      "north": "Graveyard",
-      "south": "Cave Entrance"
-    }
+    "name": "Bell Garden",
+    "description": "Silver bells grow on delicate stems. Each chimes a different season when the wind passes through.",
+    "items": ["glass butterfly"],
+    "exits": { "west": 5, "north": 17 }
   },
   {
     "id": 12,
-    "name": "Cave Entrance",
-    "description": "A hidden tunnel leading beneath the monastery.",
-    "exits": {
-      "north": "Broken Bridge",
-      "east": "Flooded Passage"
-    }
+    "name": "Library of Leaves",
+    "description": "Books made of leaves tell how the Keeper wished to preserve one perfect autumn day. The wish stopped the wheel of seasons.",
+    "items": ["pressed fern"],
+    "exits": { "east": 5, "north": 18 }
   },
   {
     "id": 13,
-    "name": "Flooded Passage",
-    "description": "Water rises up to your knees.",
-    "exits": {
-      "west": "Cave Entrance",
-      "south": "The Labyrinthine Corridors"
-    }
+    "name": "Flooded Archive",
+    "description": "Waterproof books drift between the shelves. One open page reads: 'The first word is LET; even the oldest promise must make room for change.'",
+    "items": ["waterproof journal"],
+    "exits": { "west": 6, "south": 8, "north": 19 }
   },
   {
     "id": 14,
-    "name": "The Labyrinthine Corridors",
-    "description": "Twisting passages with no clear way forward.",
-    "exits": {
-      "north": "Flooded Passage",
-      "south": "The Chained Monastery (Secret Room)"
-    }
+    "name": "Ember Caverns",
+    "description": "Tiny embers glow in the stone without burning. A trail north winds toward the hollow mountain.",
+    "items": ["ember crystal"],
+    "exits": { "east": 7, "north": 20 }
   },
   {
     "id": 15,
-    "name": "The Chained Monastery (Secret Room)",
-    "description": "A secret room with an ominous altar at its center.",
-    "exits": {
-      "north": "The Labyrinthine Corridors",
-      "south": "The Abyssal Rift"
-    }
+    "name": "Moth Fen",
+    "description": "Lantern moths gather over the reeds. They follow a safe trail north toward the hollow mountain.",
+    "items": ["moth lantern"],
+    "exits": { "east": 9, "north": 20 }
   },
   {
     "id": 16,
-    "name": "The Abyssal Rift",
-    "description": "A bottomless pit, whispering your name.",
-    "exits": {
-      "north": "The Chained Monastery (Secret Room)"
-    }
+    "name": "Grove of First Leaves",
+    "description": "A single green shoot has pushed through the fallen leaves. Its silver tag reads: 'The second word is SPRING.'",
+    "items": ["spring blossom"],
+    "exits": { "south": 10, "east": 21 }
   },
   {
     "id": 17,
-    "name": "The Ruined Stable",
-    "description": "Old horseshoes litter the ground.",
-    "exits": {
-      "east": "The Old Well"
-    }
+    "name": "Moonlit Pond",
+    "description": "A paper boat circles the pond beneath a moon reflected in daylight. A bridge of fallen stars glimmers to the north.",
+    "items": ["moon pearl"],
+    "exits": { "west": 10, "south": 11, "north": 22 }
   },
   {
     "id": 18,
-    "name": "The Old Well",
-    "description": "A faint voice calls from below.",
-    "exits": {
-      "west": "The Ruined Stable"
-    }
+    "name": "Root Keep",
+    "description": "Tree roots have wrapped themselves around an abandoned stone keep. A mural shows the Keeper holding the season wheel still.",
+    "items": ["wooden crown"],
+    "exits": { "east": 10, "south": 12, "north": 23 }
   },
   {
     "id": 19,
-    "name": "The Whispering Woods",
-    "description": "Trees murmur in unknown tongues.",
-    "exits": {
-      "north": "The Fog-Covered Path"
-    }
+    "name": "Glass Observatory",
+    "description": "A glass telescope follows a star frozen at the horizon. An inscription on its base reads: 'The third word is RETURN.'",
+    "items": ["star chart"],
+    "exits": { "south": 13, "west": 22 }
   },
   {
     "id": 20,
-    "name": "The Fog-Covered Path",
-    "description": "Visibility is near zero.",
-    "exits": {
-      "south": "The Whispering Woods",
-      "east": "The Ruined Chapel"
-    }
+    "name": "Hollow Mountain",
+    "description": "The mountain is hollow, and a staircase climbs inside it. The Hall of Seasons waits at the top.",
+    "items": ["obsidian shard"],
+    "exits": { "south": 14, "west": 15, "north": 24 }
   },
   {
     "id": 21,
-    "name": "The Ruined Chapel",
-    "description": "Candles burn, though the place is deserted.",
-    "exits": {
-      "west": "The Fog-Covered Path",
-      "north": "The Shadow Grove"
-    }
+    "name": "Stone Giant's Rest",
+    "description": "A gentle stone giant sleeps beneath a blanket of moss. A painted sign points east toward its sleeping sibling.",
+    "items": ["giant's marble"],
+    "exits": { "west": 16, "east": 23, "north": 26 }
   },
   {
     "id": 22,
-    "name": "The Shadow Grove",
-    "description": "Sunlight never reaches this place.",
-    "exits": {
-      "south": "The Ruined Chapel"
-    }
+    "name": "Starfall Bridge",
+    "description": "A bridge woven from fallen starlight crosses the treetops. The Hall of Seasons rises to the north.",
+    "items": ["fallen star"],
+    "exits": { "south": 17, "east": 19, "north": 24 }
   },
   {
     "id": 23,
-    "name": "The Forbidden Staircase",
-    "description": "A path leading underground.",
-    "exits": {
-      "north": "The Endless Hallway"
-    }
+    "name": "The Sleeping Giant",
+    "description": "A second giant dreams beside a stairway. Its slow breathing sends clouds sailing toward the terrace above.",
+    "items": ["mossy brooch"],
+    "exits": { "west": 21, "south": 18, "north": 27 }
   },
   {
     "id": 24,
-    "name": "The Endless Hallway",
-    "description": "No matter how far you walk, the doors remain the same.",
-    "exits": {
-      "south": "The Forbidden Staircase",
-      "east": "The Hidden Observatory"
-    }
+    "name": "Hall of Seasons",
+    "description": "Four great doors depict spring, summer, autumn, and winter. A gentle voice beyond the northern door asks whether Evermere is ready for change.",
+    "items": ["season wheel"],
+    "exits": { "west": 20, "south": 22, "north": 25 }
   },
   {
     "id": 25,
-    "name": "The Hidden Observatory",
-    "description": "A celestial map points to an ancient power.",
-    "exits": {
-      "west": "The Endless Hallway"
-    }
+    "name": "Heart of Seasons",
+    "description": "The Keeper sits beside a motionless golden wheel. 'I wanted one beautiful day to last forever,' she says. 'I had forgotten there could be others.'",
+    "items": ["cracked hourglass"],
+    "quest": {
+      "id": "evermere-heart-of-seasons",
+      "prompt": "The Keeper asks you to speak the words from the Flooded Archive, the Grove of First Leaves, and the Glass Observatory, in that order. Use 'say' followed by the three words.",
+      "answer": "let spring return",
+      "success": "The golden wheel turns. In its light you see spring unfold across Evermere: blossoms open, the market fountain sings, and the Keeper smiles. You carry the promise of new seasons home. Quest complete."
+    },
+    "exits": { "south": 24, "west": 27 }
   },
   {
     "id": 26,
-    "name": "The Chamber of Echoes",
-    "description": "Voices repeat your every word.",
-    "exits": {
-      "north": "The Eldritch Altar"
-    }
+    "name": "Moon Alcove",
+    "description": "A crescent-shaped alcove shelters an old dragon's nest. Only a single silver scale remains.",
+    "items": ["silver scale"],
+    "exits": { "south": 21, "east": 28 }
   },
   {
     "id": 27,
-    "name": "The Eldritch Altar",
-    "description": "The culmination of the monastery\u2019s dark history.",
-    "exits": {
-      "south": "The Chamber of Echoes",
-      "east": "The Door of Chains"
-    }
+    "name": "Dreaming Terrace",
+    "description": "Ribbons flutter above the clouds. A golden doorway to the east leads to the Heart of Seasons.",
+    "items": ["dream ribbon"],
+    "exits": { "south": 23, "east": 25, "north": 29 }
   },
   {
     "id": 28,
-    "name": "The Door of Chains",
-    "description": "Sealed with runes, it requires something\u2026 or someone.",
-    "exits": {
-      "west": "The Eldritch Altar",
-      "north": "The Final Chamber"
-    }
+    "name": "Starpool",
+    "description": "The pool mirrors a night sky filled with unfamiliar constellations. Someone left an empty vial beside it.",
+    "items": ["vial of starlight"],
+    "exits": { "west": 26, "east": 29 }
   },
   {
     "id": 29,
-    "name": "The Final Chamber",
-    "description": "A choice must be made: seal the darkness or embrace it?",
-    "exits": {
-      "south": "The Door of Chains"
-    }
+    "name": "Archive of Seasons",
+    "description": "Paintings capture every season the Keeper feared to lose. A note reads: 'A memory can be precious without being a prison.'",
+    "items": ["sunstone"],
+    "exits": { "west": 28, "south": 27 }
   }
 ]

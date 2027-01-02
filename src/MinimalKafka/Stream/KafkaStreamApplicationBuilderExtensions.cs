@@ -20,8 +20,9 @@ public static class KafkaStreamApplicationBuilderExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(topic);
 
             var topicName = builder.ApplicationServices.GetRequiredService<ITopicNamingConvention>().Apply(topic);
-            var registry = builder.ApplicationServices.GetRequiredService<TopicRegistry>();
-            return new StreamSourceBuilder<TKey, TValue>(builder, registry, topicName);
+            var topicRegistry = builder.ApplicationServices.GetRequiredService<TopicRegistry>();
+            var topologyCompiler = builder.ApplicationServices.GetRequiredService<StreamTopologyCompiler>();
+            return new StreamSourceBuilder<TKey, TValue>(builder, topicRegistry, topologyCompiler, topicName);
         }
     }
 }

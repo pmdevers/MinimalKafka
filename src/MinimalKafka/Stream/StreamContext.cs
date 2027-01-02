@@ -41,11 +41,12 @@ public sealed class StreamContext(KafkaContext context)
     }
 
     /// <summary>Gets the stream store for the specified logical topic.</summary>
-    public IKafkaStore GetTopicStore(string topic)
+    public ITaskKafkaStore GetTopicStore(string topic)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
 
         var topicName = RequestServices.GetRequiredService<ITopicNamingConvention>().Apply(topic);
-        return RequestServices.GetRequiredService<IKafkaStoreFactory>().GetStore(topicName);
+        return RequestServices.GetRequiredService<IKafkaStoreFactory>()
+            .GetStoreForTask(topicName, KafkaContext.StreamTaskId);
     }
 }

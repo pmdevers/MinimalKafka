@@ -43,8 +43,27 @@ flowchart TD
 - MapPost: Accepts movie data and produces it to the "movies" topic.
 - MapStream: Consumes the "movies" topic as a stream of Movie records.
 - Branch: Defines branching logic:
-    - Each Branch specifies a predicate to match a genre and routes matching messages to a specific topic.
-    - DefaultBranch handles any messages that do not match previous branches.
+    - Predicates are checked in declaration order, and a message is sent to the first matching branch only.
+    - DefaultBranch handles messages only when no branch predicate matches.
+
+## Stream processing guarantees
+
+Stream registrations process each message in a Kafka transaction. Messages produced through the current
+`StreamContext` and the consumed offset are committed atomically. Consumers use `read_committed`, so they
+do not see aborted transactional output. This requires a Kafka cluster configured to support transactions.
+Stream registrations require the default `IKafkaProducer` implementation; replacing it with a custom
+producer causes stream transaction initialization to fail clearly.
+
+The stream store is not part of the Kafka transaction. Store updates and deletes can be replayed after a
+failure, so treat handlers and any non-Kafka side effects as at-least-once and make them idempotent.
+Producing through an `IKafkaProducer` resolved separately from `StreamContext.Producer` is also outside
+the transaction.
+Built-in retry and dead-letter middleware abort the failed attempt's Kafka outputs before retrying or
+publishing to the dead-letter topic.
+
+Stream processing requires keyed records. A null key fails processing. A record with a key and null value
+(a Kafka tombstone) deletes that key from the stream store and skips the normal typed handler. Custom
+stores implement `ITaskKafkaStore.RemoveAsync` to support tombstones.
 
 ## Benefits
 

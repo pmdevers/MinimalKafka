@@ -178,6 +178,9 @@ public class CorrelationIdPropagationTests
 
             return new ProducerBuilder<byte[], byte[]>(config).Build();
         }
+
+        public IProducer<byte[], byte[]> CreateTransactional(string transactionalId) =>
+            throw new NotSupportedException("Transactions are not used by this test producer.");
     }
 
     private sealed record TestAggregateEvent(string Name);

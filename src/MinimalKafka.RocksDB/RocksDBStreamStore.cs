@@ -2,15 +2,18 @@
 
 namespace MinimalKafka.Stream.Storage.RocksDB;
 
-internal sealed class RocksDBStreamStore(
+internal sealed class RocksDBTaskStreamStore(
     IServiceProvider serviceProvider,
-    string topicName,
+    string storeName,
+    StreamTaskId taskId,
     RocksDb db,
-    ColumnFamilyHandle cfHandle) : IKafkaStore
+    ColumnFamilyHandle cfHandle) : ITaskKafkaStore
 {
     public IServiceProvider ServiceProvider { get; } = serviceProvider;
 
-    public string TopicName { get; } = topicName;
+    public string StoreName { get; } = storeName;
+
+    public StreamTaskId TaskId { get; } = taskId;
 
     public ValueTask<byte[]> AddOrUpdate(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
     {
@@ -25,6 +28,22 @@ internal sealed class RocksDBStreamStore(
         return ValueTask.FromResult<byte[]?>(result);
     }
 
+    public ValueTask RemoveAsync(ReadOnlyMemory<byte> key)
+    {
+        db.Remove(key.ToArray(), cfHandle);
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask ClearAsync()
+    {
+        using var iterator = db.NewIterator(cfHandle);
+        for (iterator.SeekToFirst(); iterator.Valid(); iterator.Next())
+        {
+            db.Remove(iterator.Key(), cfHandle);
+        }
+        return ValueTask.CompletedTask;
+    }
+
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously
     public async IAsyncEnumerable<byte[]> GetItems()
     {
@@ -35,4 +54,8 @@ internal sealed class RocksDBStreamStore(
         }
     }
 #pragma warning restore CS1998 // Async method lacks 'await' operators and will run synchronously
+    public async ValueTask RestoreUpsertAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value) =>
+        _ = await AddOrUpdate(key.Span, value.Span).ConfigureAwait(false);
+
+    public ValueTask RestoreDeleteAsync(ReadOnlyMemory<byte> key) => RemoveAsync(key);
 }

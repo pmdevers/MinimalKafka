@@ -1,6 +1,8 @@
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
+using MinimalKafka.Hosting;
 using MinimalKafka.Producing;
+using MinimalKafka.Stream;
 
 namespace MinimalKafka;
 
@@ -39,6 +41,8 @@ public sealed class KafkaContext(
     /// <summary>The source offset for the consumed message.</summary>
     public long Offset { get; } = consumeResult.Offset.Value;
 
+    internal Timestamp Timestamp { get; } = consumeResult.Message.Timestamp;
+
     /// <summary>The CorrelationId header value from the consumed message, when present.</summary>
     public string? CorrelationId => CorrelationHeaders.ReadCorrelationId(Headers);
 
@@ -53,6 +57,19 @@ public sealed class KafkaContext(
 
     /// <summary>The token used to cancel processing.</summary>
     public CancellationToken CancellationToken { get; } = cancellationToken;
+
+    internal IKafkaTransaction? StreamTransaction { get; set; }
+
+    internal StreamStateMessage? StreamState { get; set; }
+
+    // Ordinary and stream handlers can run concurrently with the same KafkaContext.
+    private readonly AsyncLocal<StreamTaskId?> _streamTaskId = new();
+
+    internal StreamTaskId? StreamTaskId
+    {
+        get => _streamTaskId.Value;
+        set => _streamTaskId.Value = value;
+    }
 }
 
 /// <summary>Configures Kafka consumption and production. Features are added as extension methods on this builder.</summary>

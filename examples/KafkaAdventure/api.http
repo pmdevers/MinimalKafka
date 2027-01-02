@@ -1,4 +1,11 @@
 # For more info on HTTP files go to https://aka.ms/vs/httpfile
+### Seed the Evermere story
+POST HTTPs://localhost:63938/locations
+Content-Type: application/json
+
+< ./Locations.json
+
+### Seed the optional lighthouse world
 POST HTTPs://localhost:63938/locations
 Content-Type: application/json
 
@@ -7,6 +14,7 @@ Content-Type: application/json
     "id": 1,
     "name": "Shipwreck Beach",
     "description": "You wake on cold sand among splintered planks. A lighthouse looms on the cliffs above, its lamp dark for decades.",
+    "items": ["brass key", "lantern"],
     "exits": {
       "stairs": 6,
       "pools": 3,

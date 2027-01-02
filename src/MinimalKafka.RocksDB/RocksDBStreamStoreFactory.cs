@@ -5,12 +5,12 @@ using System.Collections.Concurrent;
 namespace MinimalKafka.Stream.Storage.RocksDB;
 
 /// <summary>
-/// A factory for creating instances of <see cref="RocksDBStreamStore"/> for different Kafka topics.
+/// A factory for creating task-scoped RocksDB stream stores.
 /// </summary>
 public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 {
-    private readonly RocksDb _db;
-    private readonly ConcurrentDictionary<string, ColumnFamilyHandle> _columnFamilies = new(StringComparer.Ordinal);
+    private RocksDb? _taskDb;
+    private readonly ConcurrentDictionary<string, ColumnFamilyHandle> _taskColumnFamilies = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RocksDBStreamStoreFactory"/> class.
@@ -25,19 +25,22 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 
         ServiceProvider = serviceProvider;
         Config = config;
+    }
 
+    private static RocksDb OpenDatabase(string path, ConcurrentDictionary<string, ColumnFamilyHandle> handles)
+    {
         var options = new DbOptions()
             .SetCreateIfMissing(true)
             .SetCreateMissingColumnFamilies(true);
 
-        Directory.CreateDirectory(Config.Value.DataPath);
+        Directory.CreateDirectory(path);
 
         // Load existing column families
         // Get existing column families or default if database is new
         string[] existingFamilies;
         try
         {
-            existingFamilies = [.. RocksDb.ListColumnFamilies(options, Config.Value.DataPath)];
+            existingFamilies = [.. RocksDb.ListColumnFamilies(options, path)];
         }
         catch
         {
@@ -51,13 +54,14 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
             cfDescriptors.Add(name, new ColumnFamilyOptions());
         }
 
-        _db = RocksDb.Open(options, Config.Value.DataPath, cfDescriptors);
+        var db = RocksDb.Open(options, path, cfDescriptors);
 
         // Store all handles
         for (int i = 0; i < existingFamilies.Length; i++)
         {
-            _columnFamilies[existingFamilies[i]] = _db.GetColumnFamily(existingFamilies[i]);
+            handles[existingFamilies[i]] = db.GetColumnFamily(existingFamilies[i]);
         }
+        return db;
     }
 
     /// <inheritdoc />
@@ -73,7 +77,7 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
     /// </summary>
     public void Dispose()
     {
-        _db?.Dispose();
+        _taskDb?.Dispose();
     }
 
 #if NET9_0_OR_GREATER
@@ -83,18 +87,22 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 #endif
 
     /// <inheritdoc />
-    public IKafkaStore GetStore(string topicName)
+    public ITaskKafkaStore GetStore(string storeName, StreamTaskId taskId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId.TopologyId);
+        ArgumentOutOfRangeException.ThrowIfNegative(taskId.Partition);
 
         lock (_lock)
         {
-            var cfHandle = _columnFamilies.GetOrAdd(topicName, key =>
-            {
-                return _db.CreateColumnFamily(new ColumnFamilyOptions(), key);
-            });
-
-            return new RocksDBStreamStore(ServiceProvider, topicName, _db, cfHandle);
+            _taskDb ??= OpenDatabase(Path.Combine(Config.Value.DataPath, "task-stores"), _taskColumnFamilies);
+            var name = $"{Encode(storeName)}-{Encode(taskId.TopologyId)}-{taskId.Partition.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            var handle = _taskColumnFamilies.GetOrAdd(name, key =>
+                _taskDb.CreateColumnFamily(new ColumnFamilyOptions(), key));
+            return new RocksDBTaskStreamStore(ServiceProvider, storeName, taskId, _taskDb, handle);
         }
     }
+
+    private static string Encode(string value) =>
+        string.Concat(value.Select(c => ((int)c).ToString("X4", System.Globalization.CultureInfo.InvariantCulture)));
 }

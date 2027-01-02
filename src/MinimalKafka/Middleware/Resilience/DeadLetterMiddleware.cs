@@ -24,13 +24,16 @@ internal sealed class DeadLetterMiddleware(string deadLetterTopic, ILogger<DeadL
         {
             await next(context).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not AggregateConcurrencyException and not AggregateStorageException &&
+        catch (Exception exception) when (exception is not AggregateConcurrencyException and not AggregateStorageException and not MinimalKafka.Stream.StreamStateException &&
             !context.CancellationToken.IsCancellationRequested)
         {
             logger.LogError(
                 exception,
                 "Message at {Topic}[{Partition}]@{Offset} failed; sending to {DeadLetterTopic}.",
                 context.Topic, context.Partition, context.Offset, deadLetterTopic);
+
+            context.StreamState?.Rollback();
+            context.StreamTransaction?.Restart();
 
             var headers = new KafkaHeaders(context.Headers);
             headers.Set(OriginalTopicHeader, context.Topic);
