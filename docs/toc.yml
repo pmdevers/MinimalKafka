@@ -4,6 +4,8 @@
   href: llms.txt
 - name: Stream Branching
   href: stream-branching.md
+- name: Event-time Windows
+  href: stream-windows.md
 - name: Claims-Check with KafkaFile
   href: claims-check-pattern.md
 - name: Resilience

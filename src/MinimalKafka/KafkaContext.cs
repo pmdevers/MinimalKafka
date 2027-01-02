@@ -41,6 +41,8 @@ public sealed class KafkaContext(
     /// <summary>The source offset for the consumed message.</summary>
     public long Offset { get; } = consumeResult.Offset.Value;
 
+    internal Timestamp Timestamp { get; } = consumeResult.Message.Timestamp;
+
     /// <summary>The CorrelationId header value from the consumed message, when present.</summary>
     public string? CorrelationId => CorrelationHeaders.ReadCorrelationId(Headers);
 

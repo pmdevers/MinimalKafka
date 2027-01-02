@@ -80,6 +80,22 @@ public sealed class StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue>
             _topologyName = topologyName;
         }
 
+        /// <summary>
+        /// Joins every pair of records with the same key whose event times differ by at most
+        /// <paramref name="interval"/>. A windowed join has inner semantics for both Join and InnerJoin.
+        /// </summary>
+        /// <param name="interval">The maximum inclusive event-time difference.</param>
+        /// <param name="grace">How far a record may trail the stream time of its own input.</param>
+        /// <param name="leftTimestamp">Extracts left event time; defaults to the Kafka record timestamp.</param>
+        /// <param name="rightTimestamp">Extracts right event time; defaults to the Kafka record timestamp.</param>
+        public IntervalJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> Within(
+            TimeSpan interval,
+            TimeSpan grace = default,
+            Func<StreamContext, TKey, TValue, DateTimeOffset>? leftTimestamp = null,
+            Func<StreamContext, TKey, TOtherValue, DateTimeOffset>? rightTimestamp = null) =>
+            new(_registry, _topologyCompiler, (_leftTopicName, _rightTopicName, _topologyName),
+                (interval, grace), (leftTimestamp, rightTimestamp));
+
         /// <summary>Registers a join processor that receives the left key and both joined values.</summary>
         public void Into(Func<StreamContext, TKey, (TValue? Item1, TOtherValue? Item2), Task> processor)
         {

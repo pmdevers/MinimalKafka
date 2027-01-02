@@ -11,7 +11,9 @@ internal enum StreamOperatorKind
     Branch,
     Table,
     KeyJoin,
-    PredicateJoin
+    PredicateJoin,
+    WindowedAggregate,
+    IntervalJoin
 }
 
 internal sealed record StreamSourceNode(
@@ -63,6 +65,14 @@ internal sealed class StreamTopologyRegistry
                 string.Equals(existing.Name, topology.Name, StringComparison.Ordinal)))
             {
                 throw new InvalidOperationException($"A stream topology named '{topology.Name}' is already registered.");
+            }
+
+            // Unnamed topologies of the same shape share an ID, and therefore window state.
+            if (topology.Operator.Kind is StreamOperatorKind.IntervalJoin
+                && _topologies.Any(existing => existing.Id == topology.Id))
+            {
+                throw new InvalidOperationException(
+                    "An interval join of these topics is already registered; give each one a distinct WithTopologyName.");
             }
 
             _topologies.Add(topology);

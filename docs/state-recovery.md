@@ -145,5 +145,23 @@ MINIMALKAFKA_KAFKA_INTEGRATION=1 DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/pod
   --filter FullyQualifiedName~StreamStateReassignmentKafkaIntegrationTests
 ```
 
-This covers graceful single-partition ownership transfer, not abrupt process loss, broker failure,
-multi-partition recovery, long-retention compaction/tombstone expiry, or PostgreSQL-backed recovery.
+`StreamStatePostgreSqlReassignmentKafkaIntegrationTests` repeats graceful ownership transfer with
+isolated Kafka and PostgreSQL containers. Both hosts share the test database but use different
+`StoreNamespace` values. The successor's namespace starts empty; its first handler sees the restored
+update, tombstone and unchanged key, then performs another update/delete. Subsequent input and direct
+database assertions verify persistence in the successor's namespace without changing the original
+owner's state. Prior input is not replayed.
+
+```sh
+MINIMALKAFKA_KAFKA_INTEGRATION=1 DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock" \
+  dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj -c Release \
+  --filter FullyQualifiedName~StreamStatePostgreSqlReassignmentKafkaIntegrationTests
+```
+
+`StreamStateTransactionFaultKafkaIntegrationTests` stalls an owner's active handler transaction
+until `max.poll.interval.ms` expires. The successor's assignment fences the old producer; the test
+checks committed output visibility, recovered state and input offsets. This simulates stalled-member
+eviction, not an operating-system process kill.
+
+These tests do not cover abrupt process loss, broker failure, multi-partition backend recovery, or
+long-retention compaction/tombstone expiry.

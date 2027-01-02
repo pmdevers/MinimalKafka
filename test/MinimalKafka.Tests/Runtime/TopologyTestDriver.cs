@@ -12,11 +12,14 @@ internal sealed class TopologyTestDriver : IDisposable
     private readonly ServiceProvider _services;
     private readonly RecordingProducer _producer = new();
 
-    internal TopologyTestDriver(Action<IApplicationBuilder> configureTopology)
+    internal TopologyTestDriver(
+        Action<IApplicationBuilder> configureTopology,
+        Action<IServiceCollection>? configureServices = null)
     {
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddSingleton<IKafkaProducer>(_producer);
         serviceCollection.AddMinimalKafka();
+        configureServices?.Invoke(serviceCollection);
         _services = serviceCollection.BuildServiceProvider();
 
         var app = new ApplicationBuilder(_services);
@@ -43,7 +46,8 @@ internal sealed class TopologyTestDriver : IDisposable
         TKey key,
         TValue value,
         long offset = 0,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? timestamp = null)
     {
         var topicPartition = EnsureReady(topic, partition);
         var headers = new KafkaHeaders();
@@ -52,7 +56,7 @@ internal sealed class TopologyTestDriver : IDisposable
         var valueBytes = await StreamSerialization.SerializeAsync(
             _services, topic, value, headers, null, cancellationToken);
         return await ProcessSerializedAsync(
-            topicPartition, keyBytes, valueBytes, offset, headers, cancellationToken);
+            topicPartition, keyBytes, valueBytes, offset, headers, cancellationToken, timestamp);
     }
 
     internal async Task<KafkaContext> ProcessTombstoneAsync<TKey>(
@@ -76,7 +80,8 @@ internal sealed class TopologyTestDriver : IDisposable
         byte[]? valueBytes,
         long offset,
         KafkaHeaders headers,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? timestamp = null)
     {
         var result = new ConsumeResult<byte[], byte[]>
         {
@@ -87,7 +92,8 @@ internal sealed class TopologyTestDriver : IDisposable
             {
                 Key = keyBytes,
                 Value = valueBytes!,
-                Headers = headers.AsConfluentHeaders()
+                Headers = headers.AsConfluentHeaders(),
+                Timestamp = timestamp is { } time ? new Timestamp(time, TimestampType.CreateTime) : Timestamp.Default
             }
         };
         var context = new KafkaContext(result, _producer, _services, cancellationToken);

@@ -42,10 +42,10 @@ rewinds that input. An incompatible or incomplete assignment can therefore leave
 | Shared tables | Not supported across independent topology IDs; `GetTopicStore` accesses the current task's store. | Table and global-table capabilities are more extensive. |
 | State recovery | Opt-in declared task-store changelogs are restored before handlers; see [state recovery](state-recovery.md) for the supported boundary and provisioning requirements. | Changelog-backed state recovery is supported. |
 | Transactions | Kafka output/input offsets are transactional. Opt-in recovery stages local state, writes changelogs in that transaction and applies local state after commit; no general stateful exactly-once claim. | Stateful exactly-once support is available subject to each engine's configuration and guarantees. |
-| Event-time windows | Not implemented. | Windowed operations are available; supported variants differ. |
+| Event-time windows | Tumbling aggregates and inner interval joins only; see [event-time windows](stream-windows.md). | Windowed operations are available; supported variants differ. |
 | Topology testing | An internal brokerless test driver exercises compiled task handlers and state; an opt-in broker test covers graceful reassignment and committed offsets. Recovery tests are pending. | Dedicated topology testing facilities are available. |
 
-Task ownership, changelog-backed state restoration, event-time windows, and atomic state/output/offset commits are
+Task ownership, changelog-backed state restoration, further window types, and atomic state/output/offset commits are
 tracked by the linked implementation issues. Identical source/operator/output fingerprints currently share a
 task identity, so independent registrations with the same shape can share stores; the fingerprint does not
 include delegate identity or key/value types.

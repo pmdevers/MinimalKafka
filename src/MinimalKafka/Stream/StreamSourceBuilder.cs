@@ -42,6 +42,16 @@ public sealed class StreamSourceBuilder<TKey, TValue>
         return this;
     }
 
+    /// <summary>Divides the stream into epoch-aligned tumbling event-time windows.</summary>
+    /// <param name="size">The window length, a positive whole number of milliseconds.</param>
+    /// <param name="grace">How far stream time may pass a window end while late records are still accepted.</param>
+    /// <param name="timestamp">Extracts the event time; the Kafka record timestamp is used when omitted.</param>
+    public WindowedStreamBuilder<TKey, TValue> Window(
+        TimeSpan size,
+        TimeSpan grace = default,
+        Func<StreamContext, TKey, TValue, DateTimeOffset>? timestamp = null) =>
+        new(_topologyCompiler, (_topicName, _topologyName), size, grace, timestamp);
+
     /// <summary>Creates a key-based join against another topic.</summary>
     public StreamJoinBuilder<TKey, TValue, TOtherKey, TOtherValue> Join<TOtherKey, TOtherValue>(string topic) =>
         new(_builder, _topicRegistry, _topologyCompiler, _topicName, ResolveTopic(topic), innerJoin: false, _topologyName);
