@@ -158,7 +158,7 @@ public class KafkaAdventureTests
     }
 
     [Fact]
-    public async Task MonasteryStory_IsConnectedAndCanBeSolvedIndependently()
+    public async Task EvermereStory_IsConnectedAndCanBeSolvedIndependently()
     {
         using var resource = typeof(Location).Assembly.GetManifestResourceStream("KafkaAdventure.Locations.json");
         Assert.NotNull(resource);
@@ -168,6 +168,11 @@ public class KafkaAdventureTests
         var map = locations.ToDictionary(location => location.Id);
         Assert.Contains(1, map.Keys);
         Assert.All(locations, location => Assert.All(location.Exits.Values, destination => Assert.Contains(destination, map.Keys)));
+        Assert.All(locations, location => Assert.All(location.Exits.Values,
+            destination => Assert.Contains(location.Id, map[destination].Exits.Values)));
+        var items = locations.SelectMany(location => location.Items).ToArray();
+        Assert.True(items.Length >= 10);
+        Assert.Equal(items.Length, items.Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         var visited = new HashSet<int> { 1 };
         var pending = new Queue<int>();
@@ -256,20 +261,24 @@ public class KafkaAdventureTests
 
         var first = Guid.NewGuid();
         var second = Guid.NewGuid();
-        await WalkAsync(first, 1, 4);
-        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("REMEMBER", StringComparison.Ordinal));
-        await WalkAsync(first, 4, 18);
-        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("THE", StringComparison.Ordinal));
-        await WalkAsync(first, 18, 25);
-        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("LIGHT", StringComparison.Ordinal));
-        await WalkAsync(first, 25, 29);
+        await WalkAsync(first, 1, 13);
+        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("LET", StringComparison.Ordinal));
+        Assert.Equal(["You took waterproof journal."], await CommandAsync(first, Commands.Take, "waterproof", "journal"));
+        Assert.Equal(["Inventory: waterproof journal"], await CommandAsync(first, Commands.Inventory));
+        await WalkAsync(first, 13, 16);
+        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("SPRING", StringComparison.Ordinal));
+        await WalkAsync(first, 16, 19);
+        Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("RETURN", StringComparison.Ordinal));
+        await WalkAsync(first, 19, 25);
         Assert.Contains(await CommandAsync(first, Commands.Look), text => text.Contains("Use 'say'", StringComparison.Ordinal));
         Assert.Equal(["The chamber remains silent."], await CommandAsync(first, Commands.Say, "wrong"));
-        Assert.Contains("completed the mystery", Assert.Single(await CommandAsync(first, Commands.Say, "REMEMBER", "the", "light")));
-        Assert.Equal(["You have already solved this mystery."], await CommandAsync(first, Commands.Say, "remember", "the", "light"));
+        Assert.Contains("Quest complete.", Assert.Single(await CommandAsync(first, Commands.Say, "LET", "spring", "return")));
+        Assert.Equal(["You have already solved this mystery."], await CommandAsync(first, Commands.Say, "let", "spring", "return"));
 
-        await WalkAsync(second, 1, 29);
-        Assert.Contains("completed the mystery", Assert.Single(await CommandAsync(second, Commands.Say, "remember", "the", "light")));
+        await WalkAsync(second, 1, 13);
+        Assert.Equal(["That item is not available here."], await CommandAsync(second, Commands.Take, "waterproof", "journal"));
+        await WalkAsync(second, 13, 25);
+        Assert.Contains("Quest complete.", Assert.Single(await CommandAsync(second, Commands.Say, "let", "spring", "return")));
     }
 
     private sealed class RecordingProducer : IKafkaProducer

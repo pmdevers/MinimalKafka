@@ -1,5 +1,5 @@
 # For more info on HTTP files go to https://aka.ms/vs/httpfile
-### Seed the monastery story
+### Seed the Evermere story
 POST HTTPs://localhost:63938/locations
 Content-Type: application/json
 
