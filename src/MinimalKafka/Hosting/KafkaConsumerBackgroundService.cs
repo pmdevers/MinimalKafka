@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -49,7 +50,7 @@ internal sealed class KafkaConsumerBackgroundService(
 
         var topics = ResolveTopics();
         IKafkaConsumer? consumer = null;
-        IKafkaTransaction? transaction = null;
+        var transactions = new Dictionary<TopicPartition, IKafkaTransaction>();
         Exception? processingFailure = null;
 
         try
@@ -70,11 +71,6 @@ internal sealed class KafkaConsumerBackgroundService(
                     _stateRecovery = new StreamStateRecovery(options, storeFactory) { TopologyRegistry = _topologyRegistry };
                 }
             }
-            if (topics.Values.Any(registration => registration.UsesKafkaTransactions))
-            {
-                transaction = _transactionFactory.Create();
-            }
-
             while (!stoppingToken.IsCancellationRequested)
             {
                 if (!_runtimeControl.IsRunning)
@@ -83,7 +79,7 @@ internal sealed class KafkaConsumerBackgroundService(
                     {
                         var stoppedConsumer = consumer;
                         consumer = null;
-                        CloseConsumer(stoppedConsumer);
+                        CloseConsumer(stoppedConsumer, transactions);
                         _logger.LogInformation("Kafka consumer processing stopped and left consumer group.");
                     }
 
@@ -101,8 +97,8 @@ internal sealed class KafkaConsumerBackgroundService(
                             _assignedPartitionsToResume.UnionWith(
                                 partitions.Where(partition => _streamTasks.HasSource(partition.Topic)));
                         },
-                        ReleasePartitions,
-                        ReleasePartitions);
+                        offsets => ReleasePartitions(offsets, transactions),
+                        offsets => ReleasePartitions(offsets, transactions));
                     consumer.Subscribe(topics.Keys);
                     if (_logger.IsEnabled(LogLevel.Information))
                     {
@@ -131,21 +127,20 @@ internal sealed class KafkaConsumerBackgroundService(
                     continue;
                 }
 
-                if (registration.UsesKafkaTransactions)
-                {
-                    transaction ??= _transactionFactory.Create();
-                }
+                var transaction = registration.UsesKafkaTransactions
+                    ? GetTransaction(transactions, result.TopicPartition)
+                    : null;
 
                 await using var scope = _scopeFactory.CreateAsyncScope();
 
                 var context = new KafkaContext(
                     result,
-                    registration.UsesKafkaTransactions ? transaction!.Producer : _producer,
+                    transaction?.Producer ?? _producer,
                     scope.ServiceProvider,
                     stoppingToken)
                 {
                     Format = registration.Format,
-                    StreamTransaction = registration.UsesKafkaTransactions ? transaction : null
+                    StreamTransaction = transaction
                 };
 
                 var pipeline = CreatePipeline(registration, result, scope.ServiceProvider);
@@ -214,7 +209,7 @@ internal sealed class KafkaConsumerBackgroundService(
             {
                 if (consumer is not null)
                 {
-                    CloseConsumer(consumer);
+                    CloseConsumer(consumer, transactions);
                 }
             }
             catch (Exception exception) when (processingFailure is not null)
@@ -225,17 +220,33 @@ internal sealed class KafkaConsumerBackgroundService(
             {
                 try
                 {
-                    transaction?.Dispose();
+                    DisposeTransactions(transactions);
                 }
                 catch (Exception exception) when (processingFailure is not null)
                 {
-                    _logger.LogError(exception, "Failed to dispose Kafka transaction after processing failed.");
+                    _logger.LogError(exception, "Failed to dispose Kafka transactions after processing failed.");
                 }
             }
         }
     }
 
-    private void CloseConsumer(IKafkaConsumer consumer)
+    private IKafkaTransaction GetTransaction(
+        Dictionary<TopicPartition, IKafkaTransaction> transactions,
+        TopicPartition topicPartition)
+    {
+        if (transactions.TryGetValue(topicPartition, out var existing))
+        {
+            return existing;
+        }
+
+        var transaction = _transactionFactory.Create(topicPartition);
+        transactions.Add(topicPartition, transaction);
+        return transaction;
+    }
+
+    private void CloseConsumer(
+        IKafkaConsumer consumer,
+        Dictionary<TopicPartition, IKafkaTransaction> transactions)
     {
         try
         {
@@ -252,18 +263,59 @@ internal sealed class KafkaConsumerBackgroundService(
             }
             finally
             {
-                consumer.Dispose();
+                try
+                {
+                    consumer.Dispose();
+                }
+                finally
+                {
+                    DisposeTransactions(transactions);
+                }
             }
         }
     }
 
-    private void ReleasePartitions(List<TopicPartitionOffset> offsets)
+    private void ReleasePartitions(
+        List<TopicPartitionOffset> offsets,
+        Dictionary<TopicPartition, IKafkaTransaction> transactions)
     {
         var partitions = offsets.Select(offset => offset.TopicPartition).ToArray();
         _streamTasks.Release(partitions);
         _stateRecovery?.Release(partitions);
         _deferredPartitions.ExceptWith(partitions);
         _assignedPartitionsToResume.ExceptWith(partitions);
+        DisposeTransactions(transactions, partitions);
+    }
+
+    private static void DisposeTransactions(
+        Dictionary<TopicPartition, IKafkaTransaction> transactions,
+        IEnumerable<TopicPartition>? partitions = null)
+    {
+        var selected = partitions is null
+            ? transactions.Keys.ToArray()
+            : partitions.Where(transactions.ContainsKey).Distinct().ToArray();
+        Exception? disposalFailure = null;
+        foreach (var partition in selected)
+        {
+            if (!transactions.Remove(partition, out var transaction))
+            {
+                continue;
+            }
+
+            try
+            {
+                transaction.Dispose();
+            }
+            catch (Exception exception)
+            {
+                disposalFailure ??= exception;
+            }
+        }
+
+        if (disposalFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(disposalFailure).Throw();
+        }
     }
 
     // Neither processed nor committed: the message is delivered again once its task exists.

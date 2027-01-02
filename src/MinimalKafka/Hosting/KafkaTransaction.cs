@@ -1,4 +1,8 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using Confluent.Kafka;
+using Microsoft.Extensions.Options;
 using MinimalKafka.Producing;
 
 namespace MinimalKafka.Hosting;
@@ -21,7 +25,7 @@ internal interface IKafkaTransaction : IDisposable
 
 internal interface IKafkaTransactionFactory
 {
-    IKafkaTransaction Create();
+    IKafkaTransaction Create(TopicPartition topicPartition);
 }
 
 internal interface IKafkaTransactionalClient : IDisposable
@@ -42,9 +46,12 @@ internal interface IKafkaTransactionalClient : IDisposable
 
 internal sealed class KafkaTransactionFactory(
     IKafkaProducerFactory producerFactory,
-    IKafkaProducer producer) : IKafkaTransactionFactory
+    IKafkaProducer producer,
+    IOptions<KafkaOptions> options) : IKafkaTransactionFactory
 {
-    public IKafkaTransaction Create()
+    private readonly KafkaOptions _options = options.Value;
+
+    public IKafkaTransaction Create(TopicPartition topicPartition)
     {
         if (producer is not KafkaMessageProducer messageProducer)
         {
@@ -52,10 +59,40 @@ internal sealed class KafkaTransactionFactory(
                 "Kafka stream transactions require the default IKafkaProducer implementation; custom producer registrations are not supported.");
         }
 
-        var transactionProducer = producerFactory.CreateTransactional();
+        var groupId = _options.CreateConsumerConfig().GroupId;
+        if (string.IsNullOrWhiteSpace(groupId))
+        {
+            throw new InvalidOperationException("Kafka transactions require a configured consumer group ID for producer fencing.");
+        }
+
+        var transactionProducer = producerFactory.CreateTransactional(CreateTransactionalId(groupId, topicPartition));
         return new KafkaTransaction(
             new KafkaTransactionalClient(transactionProducer),
             messageProducer.CreateTransactionalProducer(transactionProducer));
+    }
+
+    internal static string CreateTransactionalId(string groupId, TopicPartition topicPartition)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(groupId);
+        ArgumentNullException.ThrowIfNull(topicPartition);
+        ArgumentException.ThrowIfNullOrWhiteSpace(topicPartition.Topic);
+        ArgumentOutOfRangeException.ThrowIfNegative(topicPartition.Partition.Value);
+
+        var group = Encoding.UTF8.GetBytes(groupId);
+        var topic = Encoding.UTF8.GetBytes(topicPartition.Topic);
+        var bytes = new byte[sizeof(int) + group.Length + sizeof(int) + topic.Length + sizeof(int)];
+        var offset = 0;
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(offset), group.Length);
+        offset += sizeof(int);
+        group.CopyTo(bytes, offset);
+        offset += group.Length;
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(offset), topic.Length);
+        offset += sizeof(int);
+        topic.CopyTo(bytes, offset);
+        offset += topic.Length;
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(offset), topicPartition.Partition.Value);
+
+        return $"MinimalKafka-{Convert.ToHexString(SHA256.HashData(bytes))}";
     }
 }
 

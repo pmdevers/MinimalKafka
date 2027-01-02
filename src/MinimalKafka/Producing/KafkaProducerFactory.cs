@@ -18,10 +18,11 @@ internal sealed class KafkaProducerFactory(
         return BuildProducer(_options.Value.CreateProducerConfig(), handlers);
     }
 
-    public IProducer<byte[], byte[]> CreateTransactional()
+    public IProducer<byte[], byte[]> CreateTransactional(string transactionalId)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(transactionalId);
         var config = _options.Value.CreateProducerConfig();
-        config.TransactionalId = $"MinimalKafka-{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        config.TransactionalId = transactionalId;
         var handlers = _options.Value.Handlers;
 
         var producer = BuildProducer(config, handlers);

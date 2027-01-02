@@ -72,9 +72,23 @@ Do not share an application identity between independently consuming groups.
   Physical record offsets need not equal checkpoint offsets: aborted/compacted input gaps are supported.
   Introducing stores after processing started, changing group offsets, or enabling recovery for an
   existing advanced group can fail closed and require an explicit migration/new group.
-- Existing ownership checks and `SendOffsetsToTransaction` validate consumer-group ownership at commit.
-  This is **not** per-task transactional-producer fencing, and does not establish general stateful
-  exactly-once processing. External side effects are not rolled back.
+- The default runtime caches one transactional producer per active input topic-partition and
+  disposes it when that partition is released or the consumer shuts down. Its transactional ID is a
+  stable hash of the consumer group, input topic, and partition. A successor initializing that same
+  ID fences the prior producer epoch for that input partition; unrelated groups and partitions use
+  different IDs. `SendOffsetsToTransaction` still validates consumer-group ownership at commit.
+  Fencing is per consumed source topic-partition, not one producer epoch for an entire multi-source
+  topology task: each source topic partition has its own producer, and each input record transaction
+  commits only that record's input offset along with its output and state changes. Fatal
+  initialization, commit, and fencing failures are not recovered automatically; message-processing
+  exceptions can still be handled by configured retry or dead-letter middleware. These guarantees
+  do not establish general stateful exactly-once processing; external side effects are not rolled back.
+- During a rolling upgrade from versions that used random transactional IDs, the new stable IDs
+  cannot fence those old producer instances. Consumer-group metadata still validates ownership when
+  they try to commit input offsets, but an old in-flight changelog transaction may remain open and
+  hold back read-committed restoration until it commits, aborts, or times out. Stop old-version
+  consumers and allow their transactions to resolve before relying on successor recovery; restoration
+  remains bounded by `RestoreTimeout`.
 
 ## Backend and lifecycle boundary
 
@@ -118,3 +132,18 @@ MINIMALKAFKA_KAFKA_INTEGRATION=1 DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/pod
 ```
 
 Run broker-backed suites serially on shared machines. Tests remove only their own named containers.
+
+`StreamStateReassignmentKafkaIntegrationTests` runs the same ownership-transfer scenario with in-memory
+and RocksDB backends. Two hosts join the same group before the original owner leaves; the new owner's
+first handler must observe the latest update, an absent tombstoned key, and an unchanged key. Committed
+input offsets and handler observations also verify that old input is not replayed. RocksDB hosts use
+separate local directories, so the new host cannot recover from the original owner's files.
+
+```sh
+MINIMALKAFKA_KAFKA_INTEGRATION=1 DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock" \
+  dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj -c Release \
+  --filter FullyQualifiedName~StreamStateReassignmentKafkaIntegrationTests
+```
+
+This covers graceful single-partition ownership transfer, not abrupt process loss, broker failure,
+multi-partition recovery, long-retention compaction/tombstone expiry, or PostgreSQL-backed recovery.
