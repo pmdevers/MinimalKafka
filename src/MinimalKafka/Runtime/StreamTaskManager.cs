@@ -95,6 +95,13 @@ internal sealed class StreamTaskManager(StreamTopologyRegistry topologyRegistry)
 
     private static async Task ProcessTasksAsync(StreamTask[] tasks, KafkaContext context)
     {
+        if (context.StreamState is { } state)
+        {
+            foreach (var task in tasks)
+            {
+                await state.InitializeTaskAsync(task.Id).ConfigureAwait(false);
+            }
+        }
         foreach (var task in tasks)
         {
             await task.ProcessAsync(context).ConfigureAwait(false);
@@ -216,6 +223,11 @@ internal sealed class StreamTaskManager(StreamTopologyRegistry topologyRegistry)
             context.StreamTaskId = Id;
             try
             {
+                if (context.StreamState is { } state)
+                {
+                    await state.InitializeTaskAsync(Id).ConfigureAwait(false);
+                }
+                using var stateBinding = context.StreamState?.Bind();
                 var handlers = _topologies.SelectMany(topology =>
                 {
                     var sourceTopics = topology.Sources.ToDictionary(

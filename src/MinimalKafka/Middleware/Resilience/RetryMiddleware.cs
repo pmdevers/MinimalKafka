@@ -14,7 +14,7 @@ internal sealed class RetryMiddleware(RetryOptions options, ILogger<RetryMiddlew
                 await next(context).ConfigureAwait(false);
                 return;
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not MinimalKafka.Stream.StreamStateException)
             {
                 // Check if we should retry this exception
                 if (context.CancellationToken.IsCancellationRequested)
@@ -44,6 +44,7 @@ internal sealed class RetryMiddleware(RetryOptions options, ILogger<RetryMiddlew
                     "Attempt {Attempt}/{MaxAttempts} for {Topic} failed; retrying in {Delay}.",
                     attempt, options.MaxAttempts, context.Topic, delay);
 
+                context.StreamState?.Rollback();
                 context.StreamTransaction?.Restart();
 
                 await Task.Delay(delay, context.CancellationToken).ConfigureAwait(false);

@@ -18,6 +18,9 @@ public sealed class KafkaOptions
     /// </summary>
     public bool StartAtStartup { get; set; } = true;
 
+    /// <summary>Opt-in stream task state recovery; disabled by default.</summary>
+    public Stream.StreamStateRecoveryOptions StateRecovery { get; set; } = new();
+
     /// <summary>Settings applied to both the consumer and the producer, such as bootstrap.servers and security.*.</summary>
     public Dictionary<string, string> Common { get; set; } = new ClientConfig().ToDictionary();
 

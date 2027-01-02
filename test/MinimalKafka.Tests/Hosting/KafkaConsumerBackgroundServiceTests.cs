@@ -36,7 +36,7 @@ public class CatchAll : IConsumerMiddleware
         [InlineData(true, true)]
         public async Task ExecuteAsync_WhenJoinSideIsUnassigned_DefersUntilItArrives(bool release, bool lost)
         {
-            using var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var calls = 0;
             ConsumerDelegate handler = _ =>
             {
@@ -71,6 +71,7 @@ public class CatchAll : IConsumerMiddleware
                 Assert.Equal(result.TopicPartitionOffset, offset);
                 Assert.Equal(0, calls);
                 Assert.Equal(0, transaction.BeginCallCount);
+                Assert.Empty(consumer.Resumed);
                 consumer.Enqueue(null);
                 consumer.Enqueue(result);
                 consumer.OnNextConsume = () =>
@@ -100,7 +101,7 @@ public class CatchAll : IConsumerMiddleware
 
             await InvokeExecuteAsync(service, cts.Token);
 
-            Assert.Equal(release ? [] : [result.TopicPartition], consumer.Resumed);
+            Assert.Contains(result.TopicPartition, consumer.Resumed);
             Assert.Equal(1, calls);
             Assert.Equal(1, transaction.CommitCallCount);
         }
@@ -568,6 +569,7 @@ public class CatchAll : IConsumerMiddleware
         {
             private readonly Queue<ConsumeResult<byte[], byte[]>?> _results = new(results);
             private readonly Action? _onCommit = onCommit;
+            private readonly HashSet<TopicPartition> _paused = [];
             private Action<List<TopicPartition>>? _partitionsAssigned;
             private Action<List<TopicPartitionOffset>>? _partitionsRevoked;
             private Action<List<TopicPartitionOffset>>? _partitionsLost;
@@ -581,9 +583,17 @@ public class CatchAll : IConsumerMiddleware
             public Action<TopicPartitionOffset>? OnDefer { get; set; }
             public List<TopicPartition> Resumed { get; } = [];
 
-            public void Defer(TopicPartitionOffset offset) => OnDefer!(offset);
+            public void Defer(TopicPartitionOffset offset)
+            {
+                _paused.Add(offset.TopicPartition);
+                OnDefer!(offset);
+            }
 
-            public void Resume(TopicPartition partition) => Resumed.Add(partition);
+            public void Resume(TopicPartition partition)
+            {
+                _paused.Remove(partition);
+                Resumed.Add(partition);
+            }
 
             public Action? OnNextConsume { get; set; }
 
@@ -616,6 +626,11 @@ public class CatchAll : IConsumerMiddleware
                 var callbacks = OnNextConsume;
                 OnNextConsume = null;
                 callbacks?.Invoke();
+                if (_results.TryPeek(out var result) && result is not null && _paused.Contains(result.TopicPartition))
+                {
+                    Thread.Sleep(1);
+                    return null;
+                }
                 return _results.Count == 0 ? null : _results.Dequeue();
             }
 

@@ -51,6 +51,29 @@ public static class MinimalKafkaExtensions
 
             configure?.Invoke(new MinimalKafkaBuilder(services)
                 .UseConsumerMiddleware<ExceptionLoggerMiddleware>());
+
+            var storeRegistration = services.Last(descriptor => descriptor.ServiceType == typeof(IKafkaStoreFactory));
+            if (storeRegistration.ImplementationInstance is not null)
+            {
+                return services;
+            }
+
+            services.Remove(storeRegistration);
+            services.Add(new ServiceDescriptor(typeof(IKafkaStoreFactory), provider =>
+            {
+                var options = provider.GetService<IConfiguration>() is null
+                    ? null
+                    : provider.GetRequiredService<IOptions<KafkaOptions>>();
+                if (options?.Value.StateRecovery.Enabled == true && storeRegistration.Lifetime != ServiceLifetime.Singleton)
+                {
+                    throw new InvalidOperationException("State recovery requires a singleton IKafkaStoreFactory registration.");
+                }
+
+                var local = storeRegistration.ImplementationFactory is { } create
+                    ? (IKafkaStoreFactory)create(provider)
+                    : (IKafkaStoreFactory)ActivatorUtilities.CreateInstance(provider, storeRegistration.ImplementationType!);
+                return options?.Value.StateRecovery.Enabled == true ? new RecoveringKafkaStoreFactory(local, options) : local;
+            }, storeRegistration.Lifetime));
             return services;
         }
     }

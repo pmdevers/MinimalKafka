@@ -58,6 +58,8 @@ public sealed class KafkaContext(
 
     internal IKafkaTransaction? StreamTransaction { get; set; }
 
+    internal StreamStateMessage? StreamState { get; set; }
+
     // Ordinary and stream handlers can run concurrently with the same KafkaContext.
     private readonly AsyncLocal<StreamTaskId?> _streamTaskId = new();
 

@@ -219,6 +219,10 @@ public partial class UserProjector(IUserPolicy policy)
 
 ### Kafka Stream Processing
 
+Task-store changelog recovery is [opt-in](docs/state-recovery.md). It requires stable named topologies,
+declared stores, and pre-provisioned compacted topics; disabled mode preserves the existing fluent behavior.
+No general stateful exactly-once guarantee is claimed.
+
 Often we want to join 2 topics and produce the outcome of this into a new topic
 
 ```mermaid

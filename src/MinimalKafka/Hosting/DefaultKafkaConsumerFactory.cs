@@ -91,6 +91,9 @@ internal sealed class KafkaConsumerAdapter(IConsumer<byte[], byte[]> innerConsum
 
     public IConsumerGroupMetadata GroupMetadata => _innerConsumer.ConsumerGroupMetadata;
 
+    public IReadOnlyList<TopicPartitionOffset> Committed(IEnumerable<TopicPartition> partitions, TimeSpan timeout) =>
+        _innerConsumer.Committed(partitions, timeout);
+
     public void Close() => _innerConsumer.Close();
 
     public void Dispose() => _innerConsumer.Dispose();

@@ -20,5 +20,8 @@ internal interface IKafkaConsumer : IDisposable
     IConsumerGroupMetadata GroupMetadata =>
         throw new NotSupportedException("This consumer does not expose group metadata for Kafka transactions.");
 
+    IReadOnlyList<TopicPartitionOffset> Committed(IEnumerable<TopicPartition> partitions, TimeSpan timeout) =>
+        throw new NotSupportedException("This consumer does not expose committed offsets for state recovery.");
+
     void Close();
 }

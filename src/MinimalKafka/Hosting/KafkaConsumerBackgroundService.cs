@@ -2,6 +2,7 @@ using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using MinimalKafka.Producing;
 using MinimalKafka.Runtime;
 using MinimalKafka.Stream;
@@ -30,7 +31,9 @@ internal sealed class KafkaConsumerBackgroundService(
     private readonly StreamTopologyRegistry _topologyRegistry = topologyRegistry;
     private readonly StreamTaskManager _streamTasks = new(topologyRegistry);
     private readonly HashSet<TopicPartition> _deferredPartitions = [];
+    private readonly HashSet<TopicPartition> _assignedPartitionsToResume = [];
     private readonly ILogger<KafkaConsumerBackgroundService> _logger = logger;
+    private StreamStateRecovery? _stateRecovery;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -51,6 +54,22 @@ internal sealed class KafkaConsumerBackgroundService(
 
         try
         {
+            using (var setupScope = _scopeFactory.CreateScope())
+            {
+                var options = setupScope.ServiceProvider.GetService<IOptions<KafkaOptions>>()?.Value;
+                if (options?.StateRecovery.Enabled == true)
+                {
+                    options.StateRecovery.Validate(options);
+                    if (_topologyRegistry.Topologies.Any(topology => topology.Name is null))
+                    {
+                        throw new InvalidOperationException("State recovery requires WithTopologyName on every stream topology.");
+                    }
+                    var storeFactory = setupScope.ServiceProvider.GetRequiredService<IKafkaStoreFactory>() as RecoveringKafkaStoreFactory
+                        ?? throw new InvalidOperationException(
+                            "State recovery requires configuring the store backend inside AddMinimalKafka.");
+                    _stateRecovery = new StreamStateRecovery(options, storeFactory) { TopologyRegistry = _topologyRegistry };
+                }
+            }
             if (topics.Values.Any(registration => registration.UsesKafkaTransactions))
             {
                 transaction = _transactionFactory.Create();
@@ -75,7 +94,13 @@ internal sealed class KafkaConsumerBackgroundService(
                 if (consumer is null)
                 {
                     consumer = _consumerFactory.Create(
-                        partitions => _streamTasks.Assign(partitions),
+                        partitions =>
+                        {
+                            _streamTasks.Assign(partitions);
+                            // Kafka can retain a pause across reassignment; resume after the assignment callback completes.
+                            _assignedPartitionsToResume.UnionWith(
+                                partitions.Where(partition => _streamTasks.HasSource(partition.Topic)));
+                        },
                         ReleasePartitions,
                         ReleasePartitions);
                     consumer.Subscribe(topics.Keys);
@@ -124,6 +149,10 @@ internal sealed class KafkaConsumerBackgroundService(
                 };
 
                 var pipeline = CreatePipeline(registration, result, scope.ServiceProvider);
+                if (_stateRecovery is not null && _streamTasks.HasSource(result.Topic))
+                {
+                    context.StreamState = _stateRecovery.CreateMessage(context, consumer);
+                }
 
                 using var correlationScope = _correlationContextAccessor.BeginScope(context.CorrelationId);
                 if (registration.UsesKafkaTransactions)
@@ -133,10 +162,19 @@ internal sealed class KafkaConsumerBackgroundService(
                     {
                         await pipeline(context).ConfigureAwait(false);
                         _streamTasks.PrepareCommit(result);
+                        if (context.StreamState is { } state)
+                        {
+                            await state.FlushAsync(transaction).ConfigureAwait(false);
+                        }
                         transaction.Commit(consumer, result);
+                        if (context.StreamState is { } committedState)
+                        {
+                            await committedState.CommitAsync().ConfigureAwait(false);
+                        }
                     }
                     catch
                     {
+                        context.StreamState?.Close();
                         try
                         {
                             transaction.Abort();
@@ -202,7 +240,9 @@ internal sealed class KafkaConsumerBackgroundService(
         try
         {
             _streamTasks.CloseAll();
+            _stateRecovery?.Close();
             _deferredPartitions.Clear();
+            _assignedPartitionsToResume.Clear();
         }
         finally
         {
@@ -221,7 +261,9 @@ internal sealed class KafkaConsumerBackgroundService(
     {
         var partitions = offsets.Select(offset => offset.TopicPartition).ToArray();
         _streamTasks.Release(partitions);
+        _stateRecovery?.Release(partitions);
         _deferredPartitions.ExceptWith(partitions);
+        _assignedPartitionsToResume.ExceptWith(partitions);
     }
 
     // Neither processed nor committed: the message is delivered again once its task exists.
@@ -238,10 +280,12 @@ internal sealed class KafkaConsumerBackgroundService(
 
     private void ResumeReadyPartitions(IKafkaConsumer consumer)
     {
-        foreach (var partition in _deferredPartitions.Where(_streamTasks.IsReady).ToArray())
+        foreach (var partition in _deferredPartitions.Union(_assignedPartitionsToResume)
+                     .Where(_streamTasks.IsReady).ToArray())
         {
             consumer.Resume(partition);
             _deferredPartitions.Remove(partition);
+            _assignedPartitionsToResume.Remove(partition);
         }
     }
 

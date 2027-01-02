@@ -14,6 +14,9 @@ internal interface IKafkaTransaction : IDisposable
     void Abort();
 
     void Restart();
+
+    Task ProduceStateAsync(TopicPartition partition, byte[] key, byte[]? value, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This transaction does not support stream state changelogs.");
 }
 
 internal interface IKafkaTransactionFactory
@@ -32,6 +35,9 @@ internal interface IKafkaTransactionalClient : IDisposable
     void Abort(TimeSpan timeout);
 
     void Flush(TimeSpan timeout);
+
+    Task ProduceStateAsync(TopicPartition partition, byte[] key, byte[]? value, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This transactional client does not support stream state changelogs.");
 }
 
 internal sealed class KafkaTransactionFactory(
@@ -74,6 +80,9 @@ internal sealed class KafkaTransaction(
 
     public void Abort() => producer.Abort(_timeout);
 
+    public Task ProduceStateAsync(TopicPartition partition, byte[] key, byte[]? value, CancellationToken cancellationToken) =>
+        producer.ProduceStateAsync(partition, key, value, cancellationToken);
+
     public void Restart()
     {
         Abort();
@@ -95,6 +104,9 @@ internal sealed class KafkaTransaction(
 
 internal sealed class KafkaTransactionalClient(IProducer<byte[], byte[]> producer) : IKafkaTransactionalClient
 {
+    public Task ProduceStateAsync(TopicPartition partition, byte[] key, byte[]? value, CancellationToken cancellationToken) =>
+        Stream.KafkaTaskChangelog.ProduceAsync(producer, partition, key, value, cancellationToken);
+
     public void Begin() => producer.BeginTransaction();
 
     public void SendOffsets(IEnumerable<TopicPartitionOffset> offsets, IConsumerGroupMetadata groupMetadata, TimeSpan timeout) =>

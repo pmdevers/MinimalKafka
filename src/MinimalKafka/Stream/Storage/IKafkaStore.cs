@@ -2,8 +2,9 @@ namespace MinimalKafka.Stream;
 
 /// <summary>
 /// Local state owned by a single topology task. Restore operations must never emit changelog records.
-/// The supplied backends perform normal writes locally as well; changelog production is not yet integrated.
-/// The caller is responsible for serializing keys and values and coordinating replay.
+/// Without opt-in state recovery, writes are local only. With recovery enabled, the runtime supplies
+/// attempt-scoped buffered handles and coordinates transactional changelog production and replay.
+/// The caller is responsible for serializing keys and values.
 /// </summary>
 public interface ITaskKafkaStore
 {
