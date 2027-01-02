@@ -150,14 +150,15 @@ public sealed class StreamTaskManagerTests
         services.AddMinimalKafka();
         using var provider = services.BuildServiceProvider();
         var context = new KafkaContext(result, Substitute.For<IKafkaProducer>(), provider, CancellationToken.None);
-        IKafkaStore? ordinaryStore = null;
+        InvalidOperationException? ordinaryError = null;
 
         async Task OrdinaryHandler()
         {
             await streamStarted.Task;
             try
             {
-                ordinaryStore = new StreamContext(context).GetTopicStore("orders");
+                ordinaryError = Assert.Throws<InvalidOperationException>(() =>
+                    new StreamContext(context).GetTopicStore("orders"));
             }
             finally
             {
@@ -167,7 +168,7 @@ public sealed class StreamTaskManagerTests
 
         await Task.WhenAll(OrdinaryHandler(), manager.ProcessAsync(result, context));
 
-        Assert.Same(provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders"), ordinaryStore);
+        Assert.Contains("requires a stream task", ordinaryError!.Message);
         Assert.Null(context.StreamTaskId);
     }
 

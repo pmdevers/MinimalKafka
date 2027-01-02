@@ -41,7 +41,7 @@ public sealed class StreamContext(KafkaContext context)
     }
 
     /// <summary>Gets the stream store for the specified logical topic.</summary>
-    public IKafkaStore GetTopicStore(string topic)
+    public ITaskKafkaStore GetTopicStore(string topic)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
 

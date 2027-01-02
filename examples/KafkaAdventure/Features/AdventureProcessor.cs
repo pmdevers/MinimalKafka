@@ -77,7 +77,7 @@ public static class AdventureProcessor
         }
     }
 
-    private static async Task SetPositionAsync(StreamContext context, IKafkaStore positions, Guid playerId, Location location)
+    private static async Task SetPositionAsync(StreamContext context, ITaskKafkaStore positions, Guid playerId, Location location)
     {
         var position = new PlayerPosition(playerId, location.Id);
         await positions.AddOrUpdateAsync(playerId, position);

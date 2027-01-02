@@ -10,7 +10,7 @@ namespace MinimalKafka.Stream;
 /// </summary>
 public static class KafkaStoreExtensions
 {
-    extension(IKafkaStore store)
+    extension(ITaskKafkaStore store)
     {
         /// <summary>Reads and deserializes a stored value for the specified key.</summary>
         public async ValueTask<TValue?> FindByKeyAsync<TKey, TValue>(
@@ -23,7 +23,7 @@ public static class KafkaStoreExtensions
 
             var keyBytes = await StreamSerialization.SerializeAsync(
                 store.ServiceProvider,
-                store.TopicName,
+                store.StoreName,
                 key,
                 [],
                 format,
@@ -35,7 +35,7 @@ public static class KafkaStoreExtensions
                 : await StreamSerialization.DeserializeAsync<TValue>(
                     store.ServiceProvider,
                     valueBytes,
-                    store.TopicName,
+                    store.StoreName,
                     [],
                     format,
                     cancellationToken).ConfigureAwait(false);
@@ -54,7 +54,7 @@ public static class KafkaStoreExtensions
 
             var keyBytes = await StreamSerialization.SerializeAsync(
                 store.ServiceProvider,
-                store.TopicName,
+                store.StoreName,
                 key,
                 [],
                 format,
@@ -62,7 +62,7 @@ public static class KafkaStoreExtensions
 
             var valueBytes = await StreamSerialization.SerializeAsync(
                 store.ServiceProvider,
-                store.TopicName,
+                store.StoreName,
                 value,
                 [],
                 format,

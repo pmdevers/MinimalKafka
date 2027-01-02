@@ -73,13 +73,9 @@ internal sealed class StreamTopologyCompiler(
         Validate(topology);
         topology = AssignStableIds(topology);
 
-        var sourcesById = topology.Sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
-        foreach (var binding in topology.Operator.Handlers)
+        foreach (var topic in topology.Sources.Select(source => source.Topic).Distinct(StringComparer.Ordinal))
         {
-            _topicRegistry.Add(
-                sourcesById[binding.SourceId].Topic,
-                binding.Handler,
-                useKafkaTransactions: true);
+            _topicRegistry.AddStreamSource(topic);
         }
 
         _topologyRegistry.Add(topology);

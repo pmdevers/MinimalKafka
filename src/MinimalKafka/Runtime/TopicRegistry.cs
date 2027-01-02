@@ -84,6 +84,18 @@ internal sealed class TopicRegistry : ITopicRegistry
         return _topics[topic];
     }
 
+    internal TopicRegistration AddStreamSource(string topic)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(topic);
+        var registration = _topics.GetOrAdd(topic, static name =>
+            new TopicRegistration(name, static _ => Task.CompletedTask)
+            {
+                NonStreamHandler = null
+            });
+        registration.UsesKafkaTransactions = true;
+        return registration;
+    }
+
     public string[] GetTopics()
         => [.. _topics.Keys];
 

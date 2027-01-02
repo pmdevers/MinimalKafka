@@ -63,7 +63,7 @@ publishing to the dead-letter topic.
 
 Stream processing requires keyed records. A null key fails processing. A record with a key and null value
 (a Kafka tombstone) deletes that key from the stream store and skips the normal typed handler. Custom
-stores implement `IKafkaStore.RemoveAsync` to support tombstones.
+stores implement `ITaskKafkaStore.RemoveAsync` to support tombstones.
 
 ## Benefits
 

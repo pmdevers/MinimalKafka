@@ -329,6 +329,101 @@ public class CatchAll : IConsumerMiddleware
             Assert.Equal(0, consumer.CommitCallCount);
         }
 
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        public async Task ExecuteAsync_WhenConsumerCleanupFails_DisposesResourcesAndPreservesProcessingFailure(
+            bool processingFails, bool closeFails)
+        {
+            using var cts = new CancellationTokenSource();
+            var registry = new TopicRegistry();
+            registry.Add(
+                "orders",
+                (Func<KafkaContext, Task>)(_ => processingFails
+                    ? throw new InvalidOperationException("processing failed")
+                    : Task.CompletedTask),
+                useKafkaTransactions: true);
+            var transaction = new StubKafkaTransaction(Substitute.For<IKafkaProducer>(), cts.Cancel);
+            var consumer = new StubKafkaConsumer(null, new ConsumeResult<byte[], byte[]>
+            {
+                Topic = "orders",
+                Partition = new Partition(0),
+                Offset = new Offset(1),
+                Message = new Message<byte[], byte[]> { Key = "key"u8.ToArray(), Value = "value"u8.ToArray(), Headers = [] }
+            })
+            {
+                OnClose = closeFails ? () => throw new InvalidOperationException("close failed") : null,
+                OnDispose = !closeFails ? () => throw new InvalidOperationException("dispose failed") : null
+            };
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var runtimeControl = Substitute.For<IConsumerRuntimeControl>();
+            runtimeControl.IsRunning.Returns(true);
+            var service = new KafkaConsumerBackgroundService(
+                registry,
+                new StubKafkaConsumerFactory(consumer),
+                services.GetRequiredService<IServiceScopeFactory>(),
+                Substitute.For<IKafkaProducer>(),
+                new StubKafkaTransactionFactory(transaction),
+                new KafkaCorrelationContextAccessor(),
+                runtimeControl,
+                new StreamTopologyRegistry(),
+                NullLogger<KafkaConsumerBackgroundService>.Instance);
+
+            var exception = await Record.ExceptionAsync(() => InvokeExecuteAsync(service, cts.Token));
+
+            if (processingFails)
+            {
+                Assert.Equal("processing failed", Assert.IsType<TargetInvocationException>(exception).InnerException!.Message);
+                Assert.Equal(1, transaction.AbortCallCount);
+            }
+            else
+            {
+                Assert.Equal(closeFails ? "close failed" : "dispose failed", Assert.IsType<InvalidOperationException>(exception).Message);
+            }
+
+            Assert.Equal(1, consumer.CloseCallCount);
+            Assert.Equal(1, consumer.DisposeCallCount);
+            Assert.Equal(1, transaction.DisposeCallCount);
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_WhenStoppingConsumerCloseFails_DoesNotCloseItTwice()
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var registry = new TopicRegistry();
+            registry.Add("orders", (Func<KafkaContext, Task>)(_ => Task.CompletedTask), useKafkaTransactions: true);
+            var transaction = new StubKafkaTransaction(Substitute.For<IKafkaProducer>(), () => { });
+            var running = true;
+            var consumer = new StubKafkaConsumer(null)
+            {
+                OnNextConsume = () => running = false,
+                OnClose = () => throw new InvalidOperationException("close failed")
+            };
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var runtimeControl = Substitute.For<IConsumerRuntimeControl>();
+            runtimeControl.IsRunning.Returns(_ => running);
+            var service = new KafkaConsumerBackgroundService(
+                registry,
+                new StubKafkaConsumerFactory(consumer),
+                services.GetRequiredService<IServiceScopeFactory>(),
+                Substitute.For<IKafkaProducer>(),
+                new StubKafkaTransactionFactory(transaction),
+                new KafkaCorrelationContextAccessor(),
+                runtimeControl,
+                new StreamTopologyRegistry(),
+                NullLogger<KafkaConsumerBackgroundService>.Instance);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => InvokeExecuteAsync(service, cts.Token));
+
+            Assert.Equal("close failed", exception.Message);
+            Assert.Equal(1, consumer.CloseCallCount);
+            Assert.Equal(1, consumer.DisposeCallCount);
+            Assert.Equal(1, transaction.DisposeCallCount);
+        }
+
         [Fact]
         public async Task ExecuteAsync_WhenStreamRetrySucceeds_ShouldAbortFailedAttemptBeforeCommitting()
         {
@@ -479,6 +574,10 @@ public class CatchAll : IConsumerMiddleware
             private IReadOnlyList<TopicPartition> _assignments = [];
 
             public int CommitCallCount { get; private set; }
+            public int CloseCallCount { get; private set; }
+            public int DisposeCallCount { get; private set; }
+            public Action? OnClose { get; set; }
+            public Action? OnDispose { get; set; }
             public Action<TopicPartitionOffset>? OnDefer { get; set; }
             public List<TopicPartition> Resumed { get; } = [];
 
@@ -530,10 +629,14 @@ public class CatchAll : IConsumerMiddleware
 
             public void Close()
             {
+                CloseCallCount++;
+                OnClose?.Invoke();
             }
 
             public void Dispose()
             {
+                DisposeCallCount++;
+                OnDispose?.Invoke();
             }
         }
 
@@ -548,6 +651,7 @@ public class CatchAll : IConsumerMiddleware
             public int BeginCallCount { get; private set; }
             public int CommitCallCount { get; private set; }
             public int AbortCallCount { get; private set; }
+            public int DisposeCallCount { get; private set; }
 
             public void Begin() => BeginCallCount++;
 
@@ -567,6 +671,7 @@ public class CatchAll : IConsumerMiddleware
 
             public void Dispose()
             {
+                DisposeCallCount++;
             }
         }
 

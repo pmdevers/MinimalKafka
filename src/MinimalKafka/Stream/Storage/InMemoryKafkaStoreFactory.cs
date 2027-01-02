@@ -4,16 +4,9 @@ namespace MinimalKafka.Stream;
 
 internal sealed class InMemoryKafkaStoreFactory(IServiceProvider serviceProvider) : IKafkaStoreFactory
 {
-    private readonly ConcurrentDictionary<string, InMemoryKafkaStore> _stores = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string, StreamTaskId), TaskStore> _taskStores = new();
 
     public IServiceProvider ServiceProvider { get; } = serviceProvider;
-
-    public IKafkaStore GetStore(string topicName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
-        return _stores.GetOrAdd(topicName, name => new InMemoryKafkaStore(ServiceProvider, name));
-    }
 
     public ITaskKafkaStore GetStore(string storeName, StreamTaskId taskId)
     {
@@ -28,15 +21,15 @@ internal sealed class InMemoryKafkaStoreFactory(IServiceProvider serviceProvider
     {
     }
 
-    private class InMemoryKafkaStore(IServiceProvider serviceProvider, string topicName) : IKafkaStore
+    private sealed class TaskStore(IServiceProvider serviceProvider, string storeName, StreamTaskId taskId) : ITaskKafkaStore
     {
         private readonly ConcurrentDictionary<string, byte[]> _items = new(StringComparer.Ordinal);
 
         public IServiceProvider ServiceProvider { get; } = serviceProvider;
 
-        public string TopicName { get; } = topicName;
+        public string StoreName { get; } = storeName;
 
-        protected void ClearItems() => _items.Clear();
+        public StreamTaskId TaskId { get; } = taskId;
 
         public ValueTask<byte[]> AddOrUpdate(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
         {
@@ -65,19 +58,11 @@ internal sealed class InMemoryKafkaStoreFactory(IServiceProvider serviceProvider
             {
                 yield return item;
             }
-
         }
 #pragma warning restore CS1998
-    }
-
-    private sealed class TaskStore(IServiceProvider serviceProvider, string storeName, StreamTaskId taskId)
-        : InMemoryKafkaStore(serviceProvider, storeName), ITaskKafkaStore
-    {
-        public StreamTaskId TaskId { get; } = taskId;
-
         public ValueTask ClearAsync()
         {
-            ClearItems();
+            _items.Clear();
             return ValueTask.CompletedTask;
         }
 

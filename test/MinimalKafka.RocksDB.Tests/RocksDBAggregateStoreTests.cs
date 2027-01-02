@@ -25,7 +25,7 @@ public sealed class RocksDBAggregateStoreTests
         using (var provider = fixture.CreateProvider())
         {
             var factory = Assert.IsType<RocksDBStreamStoreFactory>(provider.GetRequiredService<IKafkaStoreFactory>());
-            var stream = factory.GetStore("events");
+            var stream = factory.GetStore("events", new StreamTaskId("topology", 0));
             await stream.AddOrUpdate("key"u8.ToArray(), "stream"u8.ToArray());
             using var scope = provider.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, State>>();
@@ -216,7 +216,7 @@ public sealed class RocksDBAggregateStoreTests
         var other = scope.ServiceProvider.GetRequiredService<IAggregateStore<string, OtherState>>();
         var (snapshot, output) = Transition("key", 1, 5);
         await store.CommitAsync("key", snapshot, null, output, CancellationToken.None);
-        var stream = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("events");
+        var stream = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("events", new StreamTaskId("topology", 0));
         await stream.AddOrUpdate("key"u8.ToArray(), "stream"u8.ToArray());
 
         Assert.Null(await other.LoadAsync("key", CancellationToken.None));

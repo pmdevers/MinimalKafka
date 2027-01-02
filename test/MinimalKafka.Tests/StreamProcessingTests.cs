@@ -102,11 +102,71 @@ public class StreamProcessingTests
     }
 
     [Fact]
+    public async Task StreamSources_AreSubscribedWithoutRegisteringStreamCallbacks()
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var calls = 0;
+        app.MapStream<Guid, OrderCreated>("orders")
+            .Join<Guid, PaymentReceived>("payments").OnKey()
+            .Into((_, _, _) => { calls++; return Task.CompletedTask; });
+
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        Assert.Equal(["orders", "payments"], registry.GetTopics().OrderBy(x => x).ToArray());
+        var registration = registry.Topics["orders"];
+        Assert.True(registration.UsesKafkaTransactions);
+        Assert.Null(registration.NonStreamHandler);
+        var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
+        await registration.Handler(context);
+        Assert.Equal(0, calls);
+        await ProcessAsync(context);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamAndOrdinaryHandlers_PreserveConfigurationAndRunSeparately(bool streamFirst)
+    {
+        using var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        var ordinaryCalls = 0;
+        var streamCalls = 0;
+        void MapStream() => app.MapStream<Guid, OrderCreated>("orders")
+            .Into((_, _, _) => { streamCalls++; return Task.CompletedTask; });
+        void MapOrdinary() => app.MapTopic("orders", (Func<KafkaContext, Task>)(_ =>
+            {
+                ordinaryCalls++;
+                return Task.CompletedTask;
+            }))
+            .UseFormat("configured-format")
+            .Use((context, next) => next(context));
+
+        if (streamFirst) { MapStream(); MapOrdinary(); }
+        else { MapOrdinary(); MapStream(); }
+        MapStream();
+
+        var registry = provider.GetRequiredService<TopicRegistry>();
+        Assert.Equal(["orders"], registry.GetTopics());
+        var registration = registry.Topics["orders"];
+        Assert.Equal("configured-format", registration.Format);
+        Assert.Single(registration.Middleware);
+        Assert.True(registration.UsesKafkaTransactions);
+        Assert.NotNull(registration.NonStreamHandler);
+        var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
+        await registration.Handler(context);
+        Assert.Equal(1, ordinaryCalls);
+        Assert.Equal(0, streamCalls);
+        await ProcessAsync(context);
+        Assert.Equal(1, ordinaryCalls);
+        Assert.Equal(2, streamCalls);
+    }
+
+    [Fact]
     public async Task MapStream_Into_ShouldPersistStateAndInvokeProcessor()
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         OrderCreated? stored = null;
 
         app.MapStream<Guid, OrderCreated>("orders")
@@ -116,7 +176,7 @@ public class StreamProcessingTests
                 stored = await context.GetTopicStore("orders").FindByKeyAsync<Guid, OrderCreated>(key);
             });
 
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
 
         stored.Should().Be(OrderCreated.Sample);
     }
@@ -126,19 +186,32 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
         var topology = provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Single();
         var taskId = new StreamTaskId(topology.Id, 0);
         var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
-        context.StreamTaskId = taskId;
-
-        await registry.Topics["orders"].Handler(context);
+        await ProcessAsync(context);
 
         var storeFactory = provider.GetRequiredService<IKafkaStoreFactory>();
         var key = await SerializeAsync(provider, "orders", OrderCreated.Sample.Id, new KafkaHeaders());
         Assert.NotNull(await storeFactory.GetStore("orders", taskId).FindByKeyAsync(key));
-        Assert.Null(await storeFactory.GetStore("orders").FindByKeyAsync(key));
+        Assert.Null(await storeFactory.GetStore("orders", new StreamTaskId(topology.Id, 1)).FindByKeyAsync(key));
+    }
+
+    [Fact]
+    public async Task StreamStateWithoutTask_ThrowsInsteadOfUsingSharedState()
+    {
+        var provider = BuildServiceProvider(out _);
+        IApplicationBuilder app = new ApplicationBuilder(provider);
+        app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
+        var context = await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample);
+        context.StreamTaskId = null;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => StreamSourceBuilder<Guid, OrderCreated>.StoreCurrentMessageAsync(context));
+        Assert.Contains("requires a stream task", error.Message);
+        Assert.Contains("requires a stream task",
+            Assert.Throws<InvalidOperationException>(() => new StreamContext(context).GetTopicStore("orders")).Message);
     }
 
     [Fact]
@@ -146,7 +219,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var results = new List<(Guid Key, OrderCreated? Order, PaymentReceived? Payment, string Topic)>();
 
         app.MapStream<Guid, OrderCreated>("orders")
@@ -163,8 +235,8 @@ public class StreamProcessingTests
         topology.Operator.Kind.Should().Be(StreamOperatorKind.KeyJoin);
         topology.Operator.Handlers.Should().HaveCount(2);
 
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
-        await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", PaymentReceived.Sample.OrderId, PaymentReceived.Sample));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", OrderCreated.Sample.Id, OrderCreated.Sample));
+        await ProcessAsync(await CreateContextAsync(provider, "payments", PaymentReceived.Sample.OrderId, PaymentReceived.Sample));
 
         results.Should().HaveCount(2);
         results[0].Topic.Should().Be("orders");
@@ -181,7 +253,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var results = new List<(Guid Key, ValueJoinedOrder? Order, ValueJoinedPayment? Payment, string Topic)>();
 
         app.MapStream<Guid, ValueJoinedOrder>("orders")
@@ -200,8 +271,8 @@ public class StreamProcessingTests
         var order = new ValueJoinedOrder(Guid.Parse("44444444-4444-4444-4444-444444444444"), "customer-a");
         var payment = new ValueJoinedPayment(Guid.Parse("55555555-5555-5555-5555-555555555555"), "customer-a", 25m);
 
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", order.Id, order));
-        await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", payment.Id, payment));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", order.Id, order));
+        await ProcessAsync(await CreateContextAsync(provider, "payments", payment.Id, payment));
 
         results.Should().HaveCount(1);
         results[0].Topic.Should().Be("payments");
@@ -215,7 +286,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var results = new List<(Guid Key, ValueJoinedOrder? Order, ValueJoinedPayment? Payment, string Topic)>();
 
         app.MapStream<Guid, ValueJoinedOrder>("orders")
@@ -231,9 +301,9 @@ public class StreamProcessingTests
         var payment2 = new ValueJoinedPayment(Guid.Parse("77777777-7777-7777-7777-777777777777"), "customer-b", 20m);
         var order = new ValueJoinedOrder(Guid.Parse("88888888-8888-8888-8888-888888888888"), "customer-b");
 
-        await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", payment1.Id, payment1));
-        await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", payment2.Id, payment2));
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", order.Id, order));
+        await ProcessAsync(await CreateContextAsync(provider, "payments", payment1.Id, payment1));
+        await ProcessAsync(await CreateContextAsync(provider, "payments", payment2.Id, payment2));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", order.Id, order));
 
         results.Should().HaveCount(2);
         results.Should().OnlyContain(result => result.Topic == "orders" && result.Key == order.Id && result.Order == order);
@@ -245,7 +315,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var results = new List<(string Topic, JoinLocation? Location, JoinPlayerPosition? Position)>();
 
         app.MapStream<int, JoinLocation>("locations")
@@ -260,8 +329,8 @@ public class StreamProcessingTests
         var location = new JoinLocation(7, "seven");
         var position = new JoinPlayerPosition(Guid.Parse("99999999-9999-9999-9999-999999999999"), 7);
 
-        await registry.Topics["locations"].Handler(await CreateContextAsync(provider, "locations", location.Id, location));
-        await registry.Topics["positions"].Handler(await CreateContextAsync(provider, "positions", position.PlayerId, position));
+        await ProcessAsync(await CreateContextAsync(provider, "locations", location.Id, location));
+        await ProcessAsync(await CreateContextAsync(provider, "positions", position.PlayerId, position));
 
         results.Should().HaveCount(1);
         results[0].Topic.Should().Be("positions");
@@ -289,7 +358,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var results = new List<(Guid Key, ValueJoinedOrder? Order, ValueJoinedPayment? Payment, string Topic)>();
 
         app.MapStream<Guid, ValueJoinedOrder>("orders")
@@ -304,10 +372,10 @@ public class StreamProcessingTests
         var unmatchedPayment = new ValueJoinedPayment(Guid.Parse("99999999-9999-9999-9999-999999999999"), "customer-x", 15m);
         var unmatchedOrder = new ValueJoinedOrder(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "customer-y");
 
-        await registry.Topics["payments"].Handler(await CreateContextAsync(provider, "payments", unmatchedPayment.Id, unmatchedPayment));
+        await ProcessAsync(await CreateContextAsync(provider, "payments", unmatchedPayment.Id, unmatchedPayment));
         results.Clear();
 
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", unmatchedOrder.Id, unmatchedOrder));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", unmatchedOrder.Id, unmatchedOrder));
 
         results.Should().HaveCount(1);
         results[0].Topic.Should().Be("orders");
@@ -321,8 +389,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out var producer);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
-
         app.MapStream<Guid, RoutedOrder>("orders")
             .Branch(branches =>
             {
@@ -334,8 +400,8 @@ public class StreamProcessingTests
         topology.Operator.Kind.Should().Be(StreamOperatorKind.Branch);
         topology.Operator.OutputTopics.Should().BeEquivalentTo(["priority-orders", "standard-orders"]);
 
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
-        await registry.Topics["orders"].Handler(await CreateContextAsync(provider, "orders", RoutedOrder.Standard.Id, RoutedOrder.Standard));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", RoutedOrder.Standard.Id, RoutedOrder.Standard));
 
         producer.Messages.Should().HaveCount(2);
         producer.Messages[0].Topic.Should().Be("priority-orders");
@@ -351,8 +417,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out var producer);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
-
         app.MapStream<Guid, RoutedOrder>("orders")
             .Branch(branches =>
             {
@@ -361,8 +425,7 @@ public class StreamProcessingTests
                 branches.DefaultBranch("default");
             });
 
-        await registry.Topics["orders"].Handler(
-            await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", RoutedOrder.Priority.Id, RoutedOrder.Priority));
 
         producer.Messages.Should().ContainSingle();
         producer.Messages[0].Topic.Should().Be("first");
@@ -373,7 +436,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         var processorCalls = 0;
         app.MapStream<Guid, OrderCreated>("orders")
             .Into((_, _, _) =>
@@ -383,13 +445,12 @@ public class StreamProcessingTests
             });
 
         var key = OrderCreated.Sample.Id;
-        await registry.Topics["orders"].Handler(
-            await CreateContextAsync(provider, "orders", key, OrderCreated.Sample));
-        await registry.Topics["orders"].Handler(
-            await CreateTombstoneContextAsync(provider, "orders", key));
+        await ProcessAsync(await CreateContextAsync(provider, "orders", key, OrderCreated.Sample));
+        await ProcessAsync(await CreateTombstoneContextAsync(provider, "orders", key));
 
         var keyBytes = await SerializeAsync(provider, "orders", key, new KafkaHeaders());
-        var store = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
+        var taskId = new StreamTaskId(provider.GetRequiredService<StreamTopologyRegistry>().Topologies.Single().Id, 0);
+        var store = provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders", taskId);
         Assert.Null(await store.FindByKeyAsync(keyBytes));
         Assert.Equal(1, processorCalls);
     }
@@ -399,7 +460,6 @@ public class StreamProcessingTests
     {
         var provider = BuildServiceProvider(out _);
         IApplicationBuilder app = new ApplicationBuilder(provider);
-        var registry = provider.GetRequiredService<TopicRegistry>();
         app.MapStream<Guid, OrderCreated>("orders").Into((_, _, _) => Task.CompletedTask);
         var value = await SerializeAsync(provider, "orders", OrderCreated.Sample, new KafkaHeaders());
         var context = new KafkaContext(
@@ -418,7 +478,7 @@ public class StreamProcessingTests
             CancellationToken.None);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => registry.Topics["orders"].Handler(context));
+            () => ProcessAsync(context));
         Assert.Contains("has no key", exception.Message);
     }
 
@@ -429,6 +489,24 @@ public class StreamProcessingTests
         services.AddSingleton<IKafkaProducer>(producer);
         services.AddMinimalKafka();
         return services.BuildServiceProvider();
+    }
+
+    private static async Task ProcessAsync(KafkaContext context)
+    {
+        var registry = context.RequestServices.GetRequiredService<StreamTopologyRegistry>();
+        var manager = new StreamTaskManager(registry);
+        var partition = new Partition(context.Partition);
+        manager.Assign(registry.Topologies.SelectMany(topology => topology.Sources)
+            .Select(source => new TopicPartition(source.Topic, partition)).Distinct());
+        var result = new ConsumeResult<byte[], byte[]> { Topic = context.Topic, Partition = partition };
+        try
+        {
+            await manager.ProcessAsync(result, context);
+        }
+        finally
+        {
+            manager.CloseAll();
+        }
     }
 
     private static async Task<KafkaContext> CreateContextAsync<TKey, TValue>(

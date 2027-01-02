@@ -2,7 +2,7 @@
 
 The public stream-building surface remains the current `MapStream` API. Its builders produce an internal
 `StreamTopologyDefinition`; the runtime can change without requiring callers to rewrite their stream
-registrations. Replacing `IKafkaStore` is allowed as the state model evolves.
+registrations. State-store implementations use the task-scoped `ITaskKafkaStore` contract.
 
 ## Current topology model
 
@@ -19,11 +19,11 @@ the source topics, operator kind, and declared outputs, so adding an unrelated r
 identity. Definitions with the same fingerprint belong to the same task group. Validation rejects
 missing/duplicate source references and handler bindings that do not match the operator inputs.
 
-`StreamTopologyCompiler` also registers input handlers with `TopicRegistry` as a transitional adapter. The
-consumer runtime dispatches stream records through `StreamTaskManager` instead, while retaining ordinary topic
-handlers. A task is identified by topology ID and partition. A multi-source task becomes ready only when every
-source's corresponding partition is assigned locally; otherwise the consumer pauses and rewinds that input.
-An incompatible or incomplete assignment can therefore leave a join paused indefinitely.
+`StreamTopologyCompiler` registers source topics with `TopicRegistry` for subscription and configuration;
+stream handlers remain in the topology and are dispatched through `StreamTaskManager`. Ordinary topic handlers
+retain their existing path. A task is identified by topology ID and partition. A multi-source task becomes
+ready only when every source's corresponding partition is assigned locally; otherwise the consumer pauses and
+rewinds that input. An incompatible or incomplete assignment can therefore leave a join paused indefinitely.
 
 ## Semantics to preserve
 
@@ -37,7 +37,7 @@ An incompatible or incomplete assignment can therefore leave a join paused indef
 | --- | --- | --- |
 | Typed processing and branching | Supported by the current fluent API; branching is first-match. | Both provide topology DSLs; APIs and operators differ. |
 | Partition tasks | Implemented for assigned source partitions; broker-backed reassignment is not yet verified. | Partition-based task execution is a core capability. |
-| Local state | In-memory, RocksDB, and PostgreSQL stores are isolated by task and store name. Legacy unscoped access remains. | Both provide managed state stores with recovery facilities. |
+| Local state | In-memory, RocksDB, and PostgreSQL stores are isolated by task and store name. | Both provide managed state stores with recovery facilities. |
 | Key and predicate joins | Local task-partition state only; join sources must be assigned together. Predicate matches in other partitions are not found. | Richer join and repartitioning capabilities; semantics depend on the operator. |
 | Shared tables | Not supported across independent topology IDs; `GetTopicStore` accesses the current task's store. | Table and global-table capabilities are more extensive. |
 | State recovery | Restore-only store operations exist; changelog production, replay and restoration before processing do not. | Changelog-backed state recovery is supported. |
@@ -49,6 +49,11 @@ Task ownership, changelog-backed state restoration, event-time windows, and atom
 tracked by the linked implementation issues. Identical source/operator/output fingerprints currently share a
 task identity, so independent registrations with the same shape can share stores; the fingerprint does not
 include delegate identity or key/value types.
+
+The former `IKafkaStore` and unscoped `IKafkaStoreFactory.GetStore(string)` APIs have been removed.
+`StreamContext.GetTopicStore` returns `ITaskKafkaStore` and requires an active stream task; custom store
+factories must implement the task-scoped contract, including clear and restore operations. Existing legacy
+unscoped store data is not automatically migrated.
 
 ## Testing
 

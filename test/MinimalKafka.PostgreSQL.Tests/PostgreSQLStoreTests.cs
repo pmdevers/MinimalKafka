@@ -28,7 +28,6 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         await factory.GetStore("store", new StreamTaskId("topology", 1)).AddOrUpdate(key, "partition"u8.ToArray());
         await factory.GetStore("store", new StreamTaskId("other", 0)).AddOrUpdate(key, "topology"u8.ToArray());
         await factory.GetStore("other", id).AddOrUpdate(key, "store"u8.ToArray());
-        await factory.GetStore("store").AddOrUpdate(key, "legacy"u8.ToArray());
         await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).AddOrUpdate(key, "namespace"u8.ToArray());
         Assert.Throws<ArgumentNullException>(() => factory.GetStore("store", default));
 
@@ -45,7 +44,6 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
         Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
         Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
-        Assert.Equal("legacy"u8.ToArray(), await reopened.GetStore("store").FindByKeyAsync(key));
         Assert.Equal("namespace"u8.ToArray(), await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).FindByKeyAsync(key));
         var items = new List<byte[]>();
         await foreach (var item in restored.GetItems()) items.Add(item);
@@ -68,7 +66,6 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         Assert.Equal("partition"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("topology", 1)).FindByKeyAsync(key));
         Assert.Equal("topology"u8.ToArray(), await reopened.GetStore("store", new StreamTaskId("other", 0)).FindByKeyAsync(key));
         Assert.Equal("store"u8.ToArray(), await reopened.GetStore("other", id).FindByKeyAsync(key));
-        Assert.Equal("legacy"u8.ToArray(), await reopened.GetStore("store").FindByKeyAsync(key));
         Assert.Equal("namespace"u8.ToArray(), await otherNamespace.GetRequiredService<IKafkaStoreFactory>().GetStore("store", id).FindByKeyAsync(key));
     }
 
@@ -94,9 +91,10 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         await Task.WhenAll(
             DatabaseFixture.StartInitializerAsync(test.Provider),
             DatabaseFixture.StartInitializerAsync(other));
-        var store = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
-        var otherTopic = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("other");
-        var otherNamespace = other.GetRequiredService<IKafkaStoreFactory>().GetStore("orders");
+        var taskId = new StreamTaskId("topology", 0);
+        var store = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("orders", taskId);
+        var otherTopic = test.Provider.GetRequiredService<IKafkaStoreFactory>().GetStore("other", taskId);
+        var otherNamespace = other.GetRequiredService<IKafkaStoreFactory>().GetStore("orders", taskId);
         var key = "key"u8.ToArray();
 
         await store.AddOrUpdate(key, "first"u8.ToArray());
@@ -105,8 +103,6 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         await otherNamespace.AddOrUpdate(key, "other-namespace"u8.ToArray());
 
         Assert.Equal("second", Encoding.UTF8.GetString((await store.FindByKeyAsync(key))!));
-        await store.RemoveAsync(key);
-        Assert.Null(await store.FindByKeyAsync(key));
         Assert.Equal("other-topic", Encoding.UTF8.GetString((await otherTopic.FindByKeyAsync(key))!));
         Assert.Equal("other-namespace", Encoding.UTF8.GetString((await otherNamespace.FindByKeyAsync(key))!));
         var items = new List<byte[]>();
@@ -116,6 +112,8 @@ public sealed class PostgreSQLStoreTests(PostgreSqlContainerFixture container) :
         }
         Assert.Single(items);
         Assert.Equal("second", Encoding.UTF8.GetString(items[0]));
+        await store.RemoveAsync(key);
+        Assert.Null(await store.FindByKeyAsync(key));
     }
 
     [Fact]

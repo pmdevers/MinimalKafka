@@ -224,7 +224,7 @@ internal sealed class StreamTaskManager(StreamTopologyRegistry topologyRegistry)
                         StringComparer.Ordinal);
                     return topology.Operator.Handlers
                         .Where(binding => sourceTopics[binding.SourceId] == context.Topic)
-                        .Select(binding => binding.Handler(context));
+                        .Select(binding => InvokeHandlerAsync(binding.Handler, context));
                 });
                 await Task.WhenAll(handlers).ConfigureAwait(false);
             }
@@ -233,6 +233,9 @@ internal sealed class StreamTaskManager(StreamTopologyRegistry topologyRegistry)
                 context.StreamTaskId = previousTaskId;
             }
         }
+
+        private static async Task InvokeHandlerAsync(ConsumerDelegate handler, KafkaContext context) =>
+            await handler(context).ConfigureAwait(false);
 
         internal void PrepareCommit()
         {

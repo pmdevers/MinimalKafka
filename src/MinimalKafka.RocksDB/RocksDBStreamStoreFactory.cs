@@ -5,12 +5,10 @@ using System.Collections.Concurrent;
 namespace MinimalKafka.Stream.Storage.RocksDB;
 
 /// <summary>
-/// A factory for creating instances of <see cref="RocksDBStreamStore"/> for different Kafka topics.
+/// A factory for creating task-scoped RocksDB stream stores.
 /// </summary>
 public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 {
-    private readonly RocksDb _db;
-    private readonly ConcurrentDictionary<string, ColumnFamilyHandle> _columnFamilies = new(StringComparer.Ordinal);
     private RocksDb? _taskDb;
     private readonly ConcurrentDictionary<string, ColumnFamilyHandle> _taskColumnFamilies = new(StringComparer.Ordinal);
 
@@ -27,8 +25,6 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 
         ServiceProvider = serviceProvider;
         Config = config;
-
-        _db = OpenDatabase(Config.Value.DataPath, _columnFamilies);
     }
 
     private static RocksDb OpenDatabase(string path, ConcurrentDictionary<string, ColumnFamilyHandle> handles)
@@ -82,7 +78,6 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
     public void Dispose()
     {
         _taskDb?.Dispose();
-        _db?.Dispose();
     }
 
 #if NET9_0_OR_GREATER
@@ -90,22 +85,6 @@ public sealed class RocksDBStreamStoreFactory : IKafkaStoreFactory
 #else
     private readonly object _lock = new();
 #endif
-
-    /// <inheritdoc />
-    public IKafkaStore GetStore(string topicName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(topicName);
-
-        lock (_lock)
-        {
-            var cfHandle = _columnFamilies.GetOrAdd(topicName, key =>
-            {
-                return _db.CreateColumnFamily(new ColumnFamilyOptions(), key);
-            });
-
-            return new RocksDBStreamStore(ServiceProvider, topicName, _db, cfHandle);
-        }
-    }
 
     /// <inheritdoc />
     public ITaskKafkaStore GetStore(string storeName, StreamTaskId taskId)

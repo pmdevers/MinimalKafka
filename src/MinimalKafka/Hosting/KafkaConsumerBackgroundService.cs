@@ -47,6 +47,7 @@ internal sealed class KafkaConsumerBackgroundService(
         var topics = ResolveTopics();
         IKafkaConsumer? consumer = null;
         IKafkaTransaction? transaction = null;
+        Exception? processingFailure = null;
 
         try
         {
@@ -61,11 +62,9 @@ internal sealed class KafkaConsumerBackgroundService(
                 {
                     if (consumer is not null)
                     {
-                        _streamTasks.CloseAll();
-                        _deferredPartitions.Clear();
-                        consumer.Close();
-                        consumer.Dispose();
+                        var stoppedConsumer = consumer;
                         consumer = null;
+                        CloseConsumer(stoppedConsumer);
                         _logger.LogInformation("Kafka consumer processing stopped and left consumer group.");
                     }
 
@@ -164,6 +163,7 @@ internal sealed class KafkaConsumerBackgroundService(
         }
         catch (Exception exception)
         {
+            processingFailure = exception;
             if (_logger.IsEnabled(LogLevel.Critical))
             {
                 _logger.LogCritical(exception, "Kafka consumer stopped after message processing failed.");
@@ -172,14 +172,48 @@ internal sealed class KafkaConsumerBackgroundService(
         }
         finally
         {
-            if (consumer is not null)
+            try
             {
-                _streamTasks.CloseAll();
+                if (consumer is not null)
+                {
+                    CloseConsumer(consumer);
+                }
+            }
+            catch (Exception exception) when (processingFailure is not null)
+            {
+                _logger.LogError(exception, "Failed to close Kafka consumer after processing failed.");
+            }
+            finally
+            {
+                try
+                {
+                    transaction?.Dispose();
+                }
+                catch (Exception exception) when (processingFailure is not null)
+                {
+                    _logger.LogError(exception, "Failed to dispose Kafka transaction after processing failed.");
+                }
+            }
+        }
+    }
+
+    private void CloseConsumer(IKafkaConsumer consumer)
+    {
+        try
+        {
+            _streamTasks.CloseAll();
+            _deferredPartitions.Clear();
+        }
+        finally
+        {
+            try
+            {
                 consumer.Close();
+            }
+            finally
+            {
                 consumer.Dispose();
             }
-
-            transaction?.Dispose();
         }
     }
 
