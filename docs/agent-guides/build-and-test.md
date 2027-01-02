@@ -39,6 +39,18 @@ dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj -c Release --filte
 dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj -c Release --filter "FullyQualifiedName~KafkaProjectorGeneratorRuntimeTests"
 ```
 
+The real-Kafka partition-task integration test is skipped by default. To opt in with a rootless
+Podman socket, run this from the repository root:
+
+```sh
+MINIMALKAFKA_KAFKA_INTEGRATION=1 DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock" \
+  dotnet test test/MinimalKafka.Tests/MinimalKafka.Tests.csproj -c Release \
+  --filter "FullyQualifiedName~StreamTaskKafkaIntegrationTests"
+```
+
+The test uses a uniquely named Kafka container, topic, and consumer group and removes its container
+when the test completes.
+
 There is no separate lint command. The build is the lint gate: source projects treat warnings as errors and include SonarAnalyzer. `.editorconfig` is the formatting authority.
 
 Package versions belong in the root `Directory.Packages.props`; project files reference packages without setting versions. `src/Directory.Build.props` applies source-project metadata, nullable and implicit-using settings, XML docs, and SBOM settings. `test/Directory.Build.props` configures test projects and their shared test packages.

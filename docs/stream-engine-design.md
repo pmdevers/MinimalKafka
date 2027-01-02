@@ -40,15 +40,29 @@ rewinds that input. An incompatible or incomplete assignment can therefore leave
 | Local state | In-memory, RocksDB, and PostgreSQL stores are isolated by task and store name. | Both provide managed state stores with recovery facilities. |
 | Key and predicate joins | Local task-partition state only; join sources must be assigned together. Predicate matches in other partitions are not found. | Richer join and repartitioning capabilities; semantics depend on the operator. |
 | Shared tables | Not supported across independent topology IDs; `GetTopicStore` accesses the current task's store. | Table and global-table capabilities are more extensive. |
-| State recovery | Restore-only store operations exist; changelog production, replay and restoration before processing do not. | Changelog-backed state recovery is supported. |
+| State recovery | Restore-only store operations and an internal bounded replay applier exist, but are not wired into the runtime. No changelog is produced or restored before processing. | Changelog-backed state recovery is supported. |
 | Transactions | Kafka output and input offsets are transactional; local state mutations are not atomic with them. | Stateful exactly-once support is available subject to each engine's configuration and guarantees. |
 | Event-time windows | Not implemented. | Windowed operations are available; supported variants differ. |
-| Topology testing | An internal brokerless test driver exercises compiled task handlers and state; broker-backed recovery tests are pending. | Dedicated topology testing facilities are available. |
+| Topology testing | An internal brokerless test driver exercises compiled task handlers and state; an opt-in broker test covers graceful reassignment and committed offsets. Recovery tests are pending. | Dedicated topology testing facilities are available. |
 
 Task ownership, changelog-backed state restoration, event-time windows, and atomic state/output/offset commits are
 tracked by the linked implementation issues. Identical source/operator/output fingerprints currently share a
 task identity, so independent registrations with the same shape can share stores; the fingerprint does not
 include delegate identity or key/value types.
+
+There is currently **no changelog topic naming or configuration**: none is created, written, or consumed.
+The internal replay applier clears a stopped store, applies serialized values and tombstones through the
+restore-only methods, and fails unless its input reports reaching the requested end position. It cannot itself
+verify the source's positions, and is not a Kafka reader or a task readiness gate. On replay failure or
+cancellation, local state may be partially restored and must not be used; retry must clear it again. A future
+reader must verify ordered coverage through the end position, including gaps due to compaction or aborted
+transactions, rather than treating an early EOF as success.
+
+Automatic recovery requires a durable, collision-safe identity for each independent registration, discovery of
+every store a task can access (including dynamic `GetTopicStore` calls), transactional changelog records and
+input offsets, and a rebalance-safe restore-before-processing gate. Until then, a restart or reassignment can
+lose in-memory state or reuse stale persistent state; a failed/aborted transaction can also leave local writes
+behind. Do not rely on these stores for durable or exactly-once state.
 
 The former `IKafkaStore` and unscoped `IKafkaStoreFactory.GetStore(string)` APIs have been removed.
 `StreamContext.GetTopicStore` returns `ITaskKafkaStore` and requires an active stream task; custom store
